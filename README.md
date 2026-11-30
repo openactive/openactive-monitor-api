@@ -31,6 +31,7 @@ A separate `/admin` surface serves the admin dashboard, authenticated with its o
 - `GET /admin/dataset-future-decline-trend`: daily open/past-threshold future-supply decline counts
 - `GET /admin/feed-quality`: every assessed feed's quality row from `feed_quality`, plus an estate-wide quality summary (optional dataset_url/publisher filters)
 - `GET /admin/feed-custom-properties`: schema drift — every feed publishing custom (non-vocabulary) properties from `custom_properties`, plus an estate-wide summary (optional dataset_url/publisher filters)
+- `GET /admin/data-quality/summary`: estate-wide data quality headline figures from `feed_quality` — % completeness of spec-required properties and of accessibility support — each with a per-feed-type breakdown (optional dataset_url/publisher filters)
 - `GET /admin/active-places-site-mappings`: every Active Places site the OpenActive data reaches, paired with the venue that reaches it (optional site_id/local_authority_code/publisher/match_method filters)
 - `GET /admin/active-places-coverage`: the Active Places coverage report — headline coverage, breakdowns by area, ownership and publisher, and the unmatched OpenActive venues
 - `GET /admin/publisher-notifications`: steward work list of publishers (BigQuery-backed; not cached)

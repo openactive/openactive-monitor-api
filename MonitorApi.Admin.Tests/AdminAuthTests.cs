@@ -24,6 +24,7 @@ public class AdminAuthTests(AdminApiFixture fixture) : IClassFixture<AdminApiFix
 		"/admin/dataset-future-decline-trend",
 		"/admin/feed-quality",
 		"/admin/feed-custom-properties",
+		"/admin/data-quality/summary",
 		"/admin/active-places-site-mappings",
 		"/admin/active-places-coverage",
 		"/admin/publisher-notifications",
