@@ -113,6 +113,68 @@ public class DataQualityController(IOptions<BigQueryOptions> bigQueryOptions, IO
 		return Ok(PaginateWithSummary(rows, summary, page, page_size, snapshotDate));
 	}
 
+	/// <summary>
+	/// Data Quality Summary
+	/// </summary>
+	/// <remarks>
+	/// Estate-wide data quality headline figures from <c>feed_quality</c>, as one object in the
+	/// single-document envelope. Each figure is named after the column it summarises and comes with a
+	/// per-feed-type breakdown under the same name plus <c>_breakdown</c>:
+	///
+	/// - **`required_properties_completeness`**: the percentage of spec-required properties present
+	///   across the items each feed updated in the last five days, checked against the required list for
+	///   each opportunity kind. Weighted by item count, so it describes the collection as a whole. The
+	///   few very large feeds dominate it, so its breakdown also gives the unweighted per-feed
+	///   <c>average_completeness</c> and the <c>items_assessed</c> behind each figure.
+	/// - **`required_properties_completeness_per_feed`**: the same column as a mean over feeds, each feed
+	///   counting once — "how complete is a typical feed". Averaged the same way as
+	///   <c>accessibility_support_completeness</c>, so compare the two like-for-like.
+	/// - **`accessibility_support_completeness`**: the mean over feeds, each feed counting once. There is
+	///   no item count behind this column to weight by, so compare it with
+	///   <c>required_properties_completeness_per_feed</c>, not with the item-weighted figure.
+	///
+	/// The things worth knowing:
+	///
+	/// - **Feeds with no value are left out, not counted as 0%.** For required properties that is every
+	///   feed whose spec version could not be detected. Each breakdown entry gives <c>total_feeds</c> and
+	///   <c>feeds_reporting</c>, so you can see how many feeds a figure covers.
+	/// - **Every breakdown lists every feed type**, including those with no reporting feed (their
+	///   figures are <c>null</c>). A blank or missing type is labelled <c>unknown</c>. All breakdowns are
+	///   in the same order: most feeds first, then by feed type.
+	/// - Percentages are 0–100, rounded to two decimal places, and <c>null</c> rather than <c>0</c> when
+	///   nothing reports.
+	/// - **Filters combine as they do across the API**, and match <c>/admin/feed-quality</c>'s exactly.
+	///   Values within one parameter are OR'd, and different parameters are AND'd.
+	///
+	/// Not a monitor: <c>feed_quality</c> holds current state only, so there is no <c>as_of</c>.
+	/// <c>meta.snapshot_date</c> is the latest <c>last_assessed</c> day, as on <c>/admin/feed-quality</c>.
+	/// </remarks>
+	/// <param name="dataset_url">One or more dataset URLs, matched exactly. Accepts repeated (<c>?dataset_url=a&amp;dataset_url=b</c>) or comma-separated (<c>?dataset_url=a,b</c>) values.</param>
+	/// <param name="publisher">One or more publisher names, matched exactly, resolved through <c>feeds</c>. Same repeated/comma-separated forms as <c>dataset_url</c>.</param>
+	[HttpGet("data-quality/summary")]
+	[ProducesResponseType(typeof(AdminDocument<DataQualitySummary>), StatusCodes.Status200OK)]
+	public async Task<ActionResult<AdminDocument<DataQualitySummary>>> DataQualitySummary(
+		[FromQuery] string[]? dataset_url = null,
+		[FromQuery] string[]? publisher = null)
+	{
+		var datasetUrls = NormaliseMultiValue(dataset_url);
+		var publishers = NormaliseMultiValue(publisher);
+
+		var snapshotDate = await ResolveSnapshotDate();
+
+		var rows = await Query(
+			DataQualitySummaryQuery.Sql(
+				Fq(Tables.FeedQuality),
+				Fq(Tables.Feeds),
+				filterByDatasetUrl: datasetUrls.Count > 0,
+				filterByPublisher: publishers.Count > 0),
+			FeedQualityQuery.FeedQualityParameters(datasetUrls, publishers));
+
+		var feeds = await rows.Select(DataQualitySummaryQuery.Parse).ToListAsync();
+
+		return Ok(Document(DataQualitySummariser.Summarise(feeds), snapshotDate));
+	}
+
 	#region Utilities
 
 	/// <summary>

@@ -2113,9 +2113,6 @@ dotnet test MonitorApi.Admin.Tests/MonitorApi.Admin.Tests.csproj \
   --filter "FullyQualifiedName~GitHubParserTests|FullyQualifiedName~CatalogRequestsTests|FullyQualifiedName~ToolingIssuesTests"
 ```
 
-`GitHubEndpointTests` read GitHub itself, anonymously, at 60 requests an hour per IP. A full run uses
-about 40 of them, so a second run within the hour may fail with `502`.
-
 The Active Places endpoint tests need the admin token and network access to wherever the `ActivePlaces`
 section points, but no BigQuery credentials — they read no table.
 
