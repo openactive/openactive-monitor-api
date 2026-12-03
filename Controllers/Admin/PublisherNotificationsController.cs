@@ -16,23 +16,32 @@ public class PublisherNotificationsController(
 	IOptions<ApiOptions> apiOptions)
 	: AdminControllerBase(bigQueryOptions, apiOptions)
 {
-	/// <summary>List publisher notification rows.</summary>
+	/// <summary>
+	/// List publisher notification rows. Each row also carries three read-only fields computed when it
+	/// is read, never stored: <c>typical_opportunities</c> (the median daily future-opportunity total of
+	/// the publisher's feeds over the last 120 days, every feed kind counted as reported),
+	/// <c>opportunity_share</c> (that figure over the sum of every publisher's, 0 to 1) and
+	/// <c>provider</c> (the host of the platform publishing the publisher's catalogue). Each is null when
+	/// unknown.
+	/// </summary>
 	[HttpGet("publisher-notifications")]
 	[ProducesResponseType(typeof(AdminPage<PublisherNotificationRow>), StatusCodes.Status200OK)]
 	public async Task<ActionResult<AdminPage<PublisherNotificationRow>>> List(
 		int page = 1,
 		int page_size = DefaultPageSize)
 	{
-		var table = Fq(Tables.PublisherNotifications);
 		var rows = new List<PublisherNotificationRow>();
+		var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
-		await foreach (var row in await Query(PublisherNotificationsQuery.ListSql(table)))
+		await foreach (var row in await Query(
+			PublisherNotificationsQuery.ListSql(
+				Fq(Tables.PublisherNotifications), Fq(Tables.OpportunityIngestion), Fq(Tables.Feeds)),
+			PublisherNotificationsQuery.ProfileWindowParameter(today)))
 		{
 			rows.Add(PublisherNotificationsQuery.ParseRow(row));
 		}
 
-		var snapshotDate = DateOnly.FromDateTime(DateTime.UtcNow);
-		return Ok(Paginate(rows, page, page_size, snapshotDate));
+		return Ok(Paginate(rows, page, page_size, today));
 	}
 
 	/// <summary>Summary counts for the publisher notification list.</summary>
@@ -78,9 +87,7 @@ public class PublisherNotificationsController(
 			PublisherNotificationsQuery.InsertSql(table),
 			PublisherNotificationsQuery.InsertParameters(body));
 
-		var row = await QuerySingle(
-			PublisherNotificationsQuery.GetByIdSql(table),
-			PublisherNotificationsQuery.IdParameter(body.Id));
+		var row = await ReadRow(body.Id);
 
 		var parsed = PublisherNotificationsQuery.ParseRow(row!);
 		var snapshotDate = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -110,9 +117,7 @@ public class PublisherNotificationsController(
 			PublisherNotificationsQuery.UpdateSql(table),
 			PublisherNotificationsQuery.UpdateParameters(id, body));
 
-		var row = await QuerySingle(
-			PublisherNotificationsQuery.GetByIdSql(table),
-			PublisherNotificationsQuery.IdParameter(id));
+		var row = await ReadRow(id);
 
 		var parsed = PublisherNotificationsQuery.ParseRow(row!);
 		var snapshotDate = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -140,4 +145,12 @@ public class PublisherNotificationsController(
 		await QuerySingle(PublisherNotificationsQuery.DeleteSql(table), idParam);
 		return NoContent();
 	}
+
+	/// <summary>One row with its read-only profile, as a write answers with it.</summary>
+	private Task<Dictionary<string, object>?> ReadRow(string id) =>
+		QuerySingle(
+			PublisherNotificationsQuery.GetRowByIdSql(
+				Fq(Tables.PublisherNotifications), Fq(Tables.OpportunityIngestion), Fq(Tables.Feeds)),
+			PublisherNotificationsQuery.IdParameter(id),
+			PublisherNotificationsQuery.ProfileWindowParameter(DateOnly.FromDateTime(DateTime.UtcNow)));
 }

@@ -192,6 +192,25 @@ Field notes:
 
 ## Monitors
 
+### Delisted datasets are ignored
+
+System providers sometimes remove a dataset from their OpenActive catalogue. That is a business
+decision, not a fault, so the single-feed stall, dataset stall, feed ingestion error and
+dataset future-decline monitors (incidents, trends, and their `/admin/summary` tiles) leave out every
+feed whose dataset the catalogues no longer list.
+
+- **Listed** means the dataset URL appears in `feed_ingestion.datasets` in **any of the last 3
+  discovery runs on or before the snapshot date**. Discovery runs are sometimes partial (on 2026-11-04
+  32 datasets dropped out for a single run), and one short run must not hide real incidents. A
+  genuinely delisted dataset therefore drops out of the monitors at most two days after delisting.
+- A feed is judged by the dataset it is attributed to now (its most recent ingestion). A publisher
+  that moved hostname keeps its feeds under the new, listed URL, along with their full history.
+- The listing is taken as of the snapshot date and applied to the whole window, so a trend omits a
+  delisted dataset on every day, and `as_of` from before the delisting still shows it.
+- If `feed_ingestion` has no run on or before the snapshot date, nothing is filtered.
+
+The orphaned-children monitor reads current state from `opportunities` and is not filtered.
+
 ### `GET /admin/single-feed-stall-incidents`
 
 Feeds that were publishing recently but have gone quiet, ordered longest-running first.
@@ -358,6 +377,7 @@ independently of `lookback_days`.
         "feed_id": "shirleyhighschool-bookteq-com-api-open-active-slots",
         "feed_name": "slots",
         "feed_type": "Slot",
+        "feed_url": "https://shirleyhighschool.bookteq.com/api/open-active/slots",
         "last_published": "2026-09-01",
         "consecutive_days": 9
       },
@@ -365,6 +385,7 @@ independently of `lookback_days`.
         "feed_id": "shirleyhighschool-bookteq-com-api-open-active-facility-uses",
         "feed_name": "facility-uses",
         "feed_type": "FacilityUse",
+        "feed_url": "https://shirleyhighschool.bookteq.com/api/open-active/facility-uses",
         "last_published": null,
         "consecutive_days": null
       }
@@ -386,8 +407,8 @@ Field notes:
   last and dates the incident, and the rest show whether the dataset stopped all at once or wound down
   feed by feed. A feed's own `consecutive_days` is therefore never smaller than the incident's, and is
   `null` — with `last_published` — for a feed never seen to publish.
-- `detail.feeds[].feed_type` is the feed's stored `feeds.feed_type`, or `null` when the feed has no
-  `feeds` row.
+- `detail.feeds[].feed_type` and `detail.feeds[].feed_url` are the feed's stored `feeds.type` and
+  `feeds.url`, or `null` when the feed has no `feeds` row.
 - `trend` is the dataset's daily `updated` total from `opportunity_ingestion` over the trailing **ten
   days**, oldest first, ending on `snapshot_date` — every feed's counts added up. Always ten entries, so
   entry *i* is the same day for every incident in the response.
@@ -1670,6 +1691,18 @@ Statuses: `open`, `in_progress`, `closed`.
 
 Paged list of notification rows. Query params: `page`, `page_size` (same as other admin lists).
 
+Each row also carries three **read-only** fields, computed per `publisher_name` when the row is read
+and never stored. POST and PATCH do not accept them, and every write's response carries them too.
+Each is `null` when unknown.
+
+| Field | Meaning |
+|---|---|
+| `typical_opportunities` | Median, over the last 120 days, of the publisher's daily future-opportunity total from `opportunity_ingestion`. Every feed kind counts as reported, Slots included, so a slot-booking publisher counts every slot. A feed's day is its last `COMPLETE` run (a level, never summed); a feed belongs to the dataset of its latest run, and a dataset to `MIN(feeds.publisher_name)`. The median rather than today's figure, because the problems on this list push today's figure down. |
+| `opportunity_share` | `typical_opportunities` over the sum of every publisher's, from 0 to 1. |
+| `provider` | `feeds.provider`: the host of the platform publishing the publisher's catalogue, e.g. `app.bookteq.com`, `opendata.leisurecloud.live`, `openactive.io`. |
+
+The figures add one scan of `opportunity_ingestion` (about 7 MB) to each list read.
+
 ### `GET /admin/publisher-notifications/summary`
 
 Counts for the whole table: `publishers`, `open`, `in_progress`, `closed`,
@@ -1689,7 +1722,8 @@ one id can still both land.
 
 Update writable fields on a row (publisher details, monitors, problems, status, contact, notes, etc.).
 Id comes from the URL. `created_at` is not changed; `updated_at` is set by BigQuery.
-The UI can send only the fields it edits; the API accepts a full body. Returns `404` if the id is missing.
+**Every writable column is overwritten:** a field the body omits becomes `NULL` (`monitors` becomes
+`[]`), so a caller changing one field must send the whole row back. Returns `404` if the id is missing.
 
 ### `DELETE /admin/publisher-notifications/{id}`
 
@@ -2097,7 +2131,9 @@ file, the OpenActive activity list.
 The feed-health monitors read `opportunity_ingestion` (daily ingestion result per feed), joined to
 `feeds` for descriptive fields and `feed_quality` for the score. The two stall monitors read exactly
 the same per-feed publishing history — one feed at a time, one dataset at a time — which is what lets
-them partition the silence between them rather than each having its own idea of it. The orphaned-children monitor reads
+them partition the silence between them rather than each having its own idea of it. All four
+`opportunity_ingestion` monitors also read the last few `feed_ingestion` runs to drop
+[delisted datasets](#delisted-datasets-are-ignored). The orphaned-children monitor reads
 `opportunities` instead — see below. Multiple ingestion runs on the same day are
 collapsed into one day — summed for the stall monitors' `updated` counts, collapsed with success
 winning for the error monitors' status, and taken from the day's **last completed run** for the

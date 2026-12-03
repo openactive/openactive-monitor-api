@@ -8,28 +8,121 @@ namespace MonitorApi.Services.Admin;
 /// <summary>SQL for the publisher notification list. Table names are passed in already fully qualified.</summary>
 internal static class PublisherNotificationsQuery
 {
-    public static string ListSql(string table) =>
+    /// <summary>How many days of ingestion history a publisher's typical size is the median of.</summary>
+    public const int ProfileWindowDays = 120;
+
+    /// <summary>
+    /// Every row, with the read-only publisher profile beside it (<see cref="ProfileCte"/>).
+    /// </summary>
+    public static string ListSql(string table, string ingestionTable, string feedsTable) =>
         $"""
-        SELECT id,  
-               publisher_id,
-               publisher_name,
-               dataset_url,
-               problem_count,
-               monitors,
-               oldest_days_open,
-               status,
-               stakeholder,
-               contact,
-               date_contacted,
-               notes,
-               problems,
-               created_at,
-               updated_at
-        FROM {table}
-        ORDER BY oldest_days_open DESC NULLS LAST, publisher_name
+        {ProfileCte(ingestionTable, feedsTable)}
+        SELECT {RowColumns}
+        FROM {table} n
+        LEFT JOIN profile p USING (publisher_name)
+        ORDER BY n.oldest_days_open DESC NULLS LAST, n.publisher_name
         """;
 
-    /// <summary> Fetch one row by id. </summary>
+    /// <summary>One row by id with its publisher profile: what a write answers with.</summary>
+    public static string GetRowByIdSql(string table, string ingestionTable, string feedsTable) =>
+        $"""
+        {ProfileCte(ingestionTable, feedsTable)}
+        SELECT {RowColumns}
+        FROM {table} n
+        LEFT JOIN profile p USING (publisher_name)
+        WHERE n.id = @id
+        """;
+
+    /// <summary>Values for <see cref="ListSql"/> and <see cref="GetRowByIdSql"/>'s profile window.</summary>
+    public static BigQueryParameter ProfileWindowParameter(DateOnly today) =>
+        new("window_start", BigQueryDbType.Date,
+            today.AddDays(-ProfileWindowDays).ToDateTime(TimeOnly.MinValue));
+
+    private const string RowColumns =
+        """
+        n.id, n.publisher_id, n.publisher_name, n.dataset_url, n.problem_count, n.monitors,
+               n.oldest_days_open, n.status, n.stakeholder, n.contact, n.date_contacted,
+               n.notes, n.problems, n.created_at, n.updated_at,
+               p.typical_opportunities, p.opportunity_share, p.provider
+        """;
+
+    /// <summary>
+    /// A <c>profile</c> CTE with one row per publisher name: how big the publisher normally is and
+    /// which platform hosts its catalogue. Read-only and computed on every read, so nothing is stored
+    /// and a PATCH cannot erase it.
+    /// </summary>
+    /// <remarks>
+    /// <c>typical_opportunities</c> is the median, over the days since <c>@window_start</c>, of the
+    /// publisher's daily future-opportunity total. Every feed kind counts as reported, Slots included.
+    /// The total is a level, so a feed's day is its last completed run's figure, never a sum of runs
+    /// (as <see cref="FutureSupplyQuery.FutureSupplySql"/> reads it). The median rather than today's figure
+    /// because the problems on this list (stalls, declines, failures) push today's figure down.
+    /// A feed belongs to the dataset of its most recent run, and a dataset to
+    /// <c>MIN(feeds.publisher_name)</c>, the same derivation as <see cref="DatasetMetadataQuery"/>, so
+    /// the join on the row's <c>publisher_name</c> lines up. <c>opportunity_share</c> is the
+    /// publisher's figure over the sum of every publisher's.
+    /// </remarks>
+    private static string ProfileCte(string ingestionTable, string feedsTable) =>
+        $"""
+        WITH daily AS (
+          SELECT feed_id,
+                 DATE(ingestion_date) AS day,
+                 ARRAY_AGG(dataset_id ORDER BY ingestion_date DESC, dataset_id LIMIT 1)[OFFSET(0)] AS dataset_id,
+                 ARRAY_AGG(total_future_opportunities
+                           ORDER BY ingestion_date DESC, total_future_opportunities DESC
+                           LIMIT 1)[OFFSET(0)] AS future_opportunities
+          FROM {ingestionTable}
+          WHERE DATE(ingestion_date) >= @window_start
+                AND status = 'COMPLETE'
+                AND feed_id IS NOT NULL
+                AND dataset_id IS NOT NULL
+                AND total_future_opportunities IS NOT NULL
+          GROUP BY feed_id, day
+        ),
+        feed_dataset AS (
+          SELECT feed_id, ARRAY_AGG(dataset_id ORDER BY day DESC LIMIT 1)[OFFSET(0)] AS dataset_url
+          FROM daily
+          GROUP BY feed_id
+        ),
+        dataset_publisher AS (
+          SELECT dataset_url, MIN(publisher_name) AS publisher_name, MIN(NULLIF(provider, '')) AS provider
+          FROM {feedsTable}
+          WHERE dataset_url IS NOT NULL
+          GROUP BY dataset_url
+        ),
+        publisher_day AS (
+          SELECT dp.publisher_name, d.day, SUM(d.future_opportunities) AS future_opportunities
+          FROM daily d
+          JOIN feed_dataset fd USING (feed_id)
+          JOIN dataset_publisher dp ON dp.dataset_url = fd.dataset_url
+          GROUP BY dp.publisher_name, d.day
+        ),
+        publisher_median AS (
+          SELECT DISTINCT publisher_name,
+                 CAST(ROUND(PERCENTILE_CONT(future_opportunities, 0.5)
+                            OVER (PARTITION BY publisher_name)) AS INT64) AS typical_opportunities
+          FROM publisher_day
+        ),
+        publisher_size AS (
+          SELECT publisher_name,
+                 typical_opportunities,
+                 SAFE_DIVIDE(typical_opportunities, SUM(typical_opportunities) OVER ()) AS opportunity_share
+          FROM publisher_median
+        ),
+        publisher_provider AS (
+          SELECT publisher_name, MIN(provider) AS provider
+          FROM dataset_publisher
+          WHERE publisher_name IS NOT NULL
+          GROUP BY publisher_name
+        ),
+        profile AS (
+          SELECT publisher_name, s.typical_opportunities, s.opportunity_share, pp.provider
+          FROM publisher_provider pp
+          FULL JOIN publisher_size s USING (publisher_name)
+        )
+        """;
+
+    /// <summary>Fetch one row by id, without the profile: the cheap existence check before a write.</summary>
     public static string GetByIdSql(string table) =>
         $"""
         SELECT id, publisher_id, publisher_name, dataset_url, problem_count, monitors,
@@ -199,6 +292,9 @@ internal static class PublisherNotificationsQuery
             DateContacted = ParseDate(row.GetValueOrDefault("date_contacted")),
             CreatedAt = ParseTimestamp(row.GetValueOrDefault("created_at")),
             UpdatedAt = ParseTimestamp(row.GetValueOrDefault("updated_at")),
+            TypicalOpportunities = BigQueryValueParser.AsLong(row.GetValueOrDefault("typical_opportunities")),
+            OpportunityShare = BigQueryValueParser.AsDouble(row.GetValueOrDefault("opportunity_share")),
+            Provider = row.GetValueOrDefault("provider") as string,
         };
 
     /// <summary>

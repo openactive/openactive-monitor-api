@@ -33,6 +33,28 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 		Assert.True(page.Meta.Page >= 1);
 		Assert.True(page.Meta.PageSize >= 1);
 		Assert.True(page.Meta.Total >= 0);
+
+		foreach (var row in page.Data)
+		{
+			Assert.True(row.TypicalOpportunities is null or >= 0, $"{row.Id}: {row.TypicalOpportunities}");
+			Assert.True(row.OpportunityShare is null or (>= 0 and <= 1), $"{row.Id}: {row.OpportunityShare}");
+		}
+	}
+
+	[Fact]
+	public async Task List_CarriesTheReadOnlyProfileFields()
+	{
+		using var client = _fixture.CreateClient();
+		var response = await client.GetAsync(_fixture.WithAdminToken(ListRoute));
+		Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+		using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		foreach (var row in json.RootElement.GetProperty("data").EnumerateArray())
+		{
+			Assert.True(row.TryGetProperty("typical_opportunities", out _));
+			Assert.True(row.TryGetProperty("opportunity_share", out _));
+			Assert.True(row.TryGetProperty("provider", out _));
+		}
 	}
 
 	[Fact]
@@ -138,6 +160,11 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 			Assert.Equal(2, updated.Data.Monitors.Count);
 			Assert.Equal("endpoint test updated", updated.Data.Notes);
 			Assert.Equal(updateBody.DatasetUrl, updated.Data.DatasetUrl);
+
+			// The profile is computed per publisher name; this dummy publisher has no feeds, so it has none.
+			Assert.Null(updated.Data.TypicalOpportunities);
+			Assert.Null(updated.Data.OpportunityShare);
+			Assert.Null(updated.Data.Provider);
 		}
 		finally
 		{
