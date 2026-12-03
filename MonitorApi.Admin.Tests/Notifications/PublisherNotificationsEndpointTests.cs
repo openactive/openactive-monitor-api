@@ -75,6 +75,7 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 		Assert.True(summary.Publishers >= 0);
 		Assert.True(summary.Open >= 0);
 		Assert.True(summary.InProgress >= 0);
+		Assert.True(summary.Resolved >= 0);
 		Assert.True(summary.Closed >= 0);
 		Assert.True(summary.NeverContacted >= 0);
 		Assert.True(summary.Alerts >= 0);

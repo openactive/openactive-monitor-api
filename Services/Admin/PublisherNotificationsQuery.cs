@@ -156,14 +156,20 @@ internal static class PublisherNotificationsQuery
        SELECT COUNT(*) AS publishers,
               COUNTIF(status = 'open') AS open,
               COUNTIF(status = 'in_progress') AS in_progress,
+              COUNTIF(status = 'resolved') AS resolved,
               COUNTIF(status = 'closed') AS closed,
               COUNTIF(date_contacted IS NULL AND status IN ('open', 'in_progress')) AS never_contacted,
               COUNTIF(
-                status IN ('open', 'in_progress')
-                AND (
-                  date_contacted IS NULL
-                  OR date_contacted < DATE_SUB(CURRENT_DATE(), INTERVAL 5 DAY)
-                  OR EXISTS (
+                (
+                  status IN ('open', 'in_progress')
+                  AND (
+                    date_contacted IS NULL
+                    OR date_contacted < DATE_SUB(CURRENT_DATE(), INTERVAL 5 DAY)
+                  )
+                )
+                OR (
+                  status IN ('open', 'in_progress')
+                  AND EXISTS (
                     SELECT 1
                     FROM UNNEST(IF(problems IS NULL, [], JSON_QUERY_ARRAY(problems))) AS problem
                     WHERE JSON_VALUE(problem, '$.resolved_on') IS NULL
@@ -183,7 +189,16 @@ internal static class PublisherNotificationsQuery
                         )
                       )
                   )
-                  OR EXISTS (
+                )
+                OR (
+                  -- A problem resolved since the publisher last heard from us. On an In
+                  -- progress row they have heard about it even with no date recorded; on a
+                  -- Resolved row only if a contact date says so.
+                  (
+                    status = 'in_progress'
+                    OR (status = 'resolved' AND date_contacted IS NOT NULL)
+                  )
+                  AND EXISTS (
                     SELECT 1
                     FROM UNNEST(IF(problems IS NULL, [], JSON_QUERY_ARRAY(problems))) AS problem
                     WHERE SAFE_CAST(JSON_VALUE(problem, '$.resolved_on') AS DATE) IS NOT NULL
@@ -265,6 +280,7 @@ internal static class PublisherNotificationsQuery
             Publishers = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("publishers")) ?? 0),
             Open = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("open")) ?? 0),
             InProgress = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("in_progress")) ?? 0),
+            Resolved = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("resolved")) ?? 0),
             Closed = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("closed")) ?? 0),
             NeverContacted = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("never_contacted")) ?? 0),
             Alerts = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("alerts")) ?? 0),
