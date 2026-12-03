@@ -1705,8 +1705,15 @@ The figures add one scan of `opportunity_ingestion` (about 7 MB) to each list re
 
 ### `GET /admin/publisher-notifications/summary`
 
-Counts for the whole table: `publishers`, `open`, `in_progress`, `closed`,
+Counts for the whole table: `publishers`, `open`, `in_progress`, `resolved`, `closed`,
 `never_contacted`, `alerts`.
+
+`resolved` is the status the stewards dashboard's daily job sets on a row whose problems have
+all cleared by themselves; a steward reviews it and closes it. `alerts` counts the rows that
+need attention, by the dashboard's rules: an Open or In progress row never contacted, not
+contacted for more than 5 days, or with a problem past its alert threshold; or a problem
+resolved since the publisher last heard from us, on an In progress row or on a Resolved row
+with a contact date.
 
 ### `POST /admin/publisher-notifications`
 
