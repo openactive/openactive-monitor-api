@@ -114,6 +114,9 @@ public sealed class DatasetStallFeed
 	/// </summary>
 	public required string? FeedType { get; init; }
 
+	/// <summary>The feed's RPDE endpoint, or <c>null</c> when the feed has no <c>feeds</c> row.</summary>
+	public required string? FeedUrl { get; init; }
+
 	/// <summary>
 	/// The feed's last publishing day, or <c>null</c> when it never published inside the lookback
 	/// window — a feed that has never been seen to work, rather than one that stopped.
