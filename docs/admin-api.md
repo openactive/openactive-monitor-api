@@ -192,6 +192,25 @@ Field notes:
 
 ## Monitors
 
+### Delisted datasets are ignored
+
+System providers sometimes remove a dataset from their OpenActive catalogue. That is a business
+decision, not a fault, so the single-feed stall, dataset stall, feed ingestion error and
+dataset future-decline monitors (incidents, trends, and their `/admin/summary` tiles) leave out every
+feed whose dataset the catalogues no longer list.
+
+- **Listed** means the dataset URL appears in `feed_ingestion.datasets` in **any of the last 3
+  discovery runs on or before the snapshot date**. Discovery runs are sometimes partial (on 2026-11-04
+  32 datasets dropped out for a single run), and one short run must not hide real incidents. A
+  genuinely delisted dataset therefore drops out of the monitors at most two days after delisting.
+- A feed is judged by the dataset it is attributed to now (its most recent ingestion). A publisher
+  that moved hostname keeps its feeds under the new, listed URL, along with their full history.
+- The listing is taken as of the snapshot date and applied to the whole window, so a trend omits a
+  delisted dataset on every day, and `as_of` from before the delisting still shows it.
+- If `feed_ingestion` has no run on or before the snapshot date, nothing is filtered.
+
+The orphaned-children monitor reads current state from `opportunities` and is not filtered.
+
 ### `GET /admin/single-feed-stall-incidents`
 
 Feeds that were publishing recently but have gone quiet, ordered longest-running first.
@@ -2112,7 +2131,9 @@ file, the OpenActive activity list.
 The feed-health monitors read `opportunity_ingestion` (daily ingestion result per feed), joined to
 `feeds` for descriptive fields and `feed_quality` for the score. The two stall monitors read exactly
 the same per-feed publishing history — one feed at a time, one dataset at a time — which is what lets
-them partition the silence between them rather than each having its own idea of it. The orphaned-children monitor reads
+them partition the silence between them rather than each having its own idea of it. All four
+`opportunity_ingestion` monitors also read the last few `feed_ingestion` runs to drop
+[delisted datasets](#delisted-datasets-are-ignored). The orphaned-children monitor reads
 `opportunities` instead — see below. Multiple ingestion runs on the same day are
 collapsed into one day — summed for the stall monitors' `updated` counts, collapsed with success
 winning for the error monitors' status, and taken from the day's **last completed run** for the

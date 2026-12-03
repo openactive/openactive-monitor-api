@@ -45,7 +45,7 @@ Row counts are from the snapshot date and change every day. Never assert on them
 |---|---|
 | `active_opportunities_summary` | `Controllers/ApiController.cs`, `Controllers/Admin/ActivityCoverageController.cs` |
 | `custom_properties` | `Controllers/Admin/DataQualityController.cs` |
-| `feed_ingestion` | `Controllers/Admin/EcosystemGrowthController.cs`, `Controllers/Admin/SummaryController.cs` |
+| `feed_ingestion` | `Controllers/Admin/EcosystemGrowthController.cs`, `Controllers/Admin/SummaryController.cs`, `Controllers/Admin/MonitorControllerBase.cs` |
 | `feed_quality` | `Controllers/ApiController.cs`, `Controllers/Admin/DataQualityController.cs`, `Controllers/Admin/MonitorControllerBase.cs` |
 | `feeds` | `Controllers/ApiController.cs`, `Controllers/Admin/DataQualityController.cs`, `Controllers/Admin/MonitorControllerBase.cs` |
 | `insight_run_summary` | `Controllers/ApiController.cs` |

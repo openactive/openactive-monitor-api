@@ -425,10 +425,8 @@ internal static class IngestionStatusQuery
 		$"""
 		WITH daily AS (
 		  SELECT feed_id,
-		         -- MIN rather than ANY_VALUE: a handful of feed ids appear under two dataset_ids (the same
-		         -- publisher on an old and a new hostname), and ANY_VALUE would pick a different one from
-		         -- one query to the next.
-		         MIN(dataset_id) AS dataset_id,
+		         -- The dataset the feed was ingested under that day, taken from the day's last run.
+		         ARRAY_AGG(dataset_id ORDER BY ingestion_date DESC, dataset_id LIMIT 1)[OFFSET(0)] AS dataset_id,
 		         DATE(ingestion_date) AS ingestion_day,
 		         IF(LOGICAL_OR(status = 'COMPLETE'), 'complete',
 		            IF(LOGICAL_OR(status = 'ERROR'), 'error', LOWER(ANY_VALUE(status)))) AS day_status,
@@ -441,7 +439,11 @@ internal static class IngestionStatusQuery
 		  GROUP BY feed_id, ingestion_day
 		)
 		SELECT feed_id,
-		       MIN(dataset_id) AS dataset_id,
+		       -- The dataset of the feed's most recent ingestion: a handful of feed ids appear under two
+		       -- dataset_ids (the same publisher on an old and a new hostname), and the feed belongs to the
+		       -- new one. Matches IngestionHistoryQuery, and matters for the delisted-dataset filter, which
+		       -- would otherwise drop a live feed under its old, delisted hostname.
+		       ARRAY_AGG(dataset_id ORDER BY ingestion_day DESC LIMIT 1)[OFFSET(0)] AS dataset_id,
 		       ARRAY_AGG(STRUCT(FORMAT_DATE('%F', ingestion_day) AS day,
 		                        day_status AS status,
 		                        error_code,

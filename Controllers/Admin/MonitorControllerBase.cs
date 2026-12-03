@@ -60,7 +60,8 @@ public abstract class MonitorControllerBase(IOptions<BigQueryOptions> bigQueryOp
 				snapshotDate,
 				snapshotDate.AddDays(-(trendDays - 1))));
 
-		return await rows.Select(IngestionHistoryQuery.ParseHistory).ToListAsync();
+		var histories = await rows.Select(IngestionHistoryQuery.ParseHistory).ToListAsync();
+		return await ExcludeDelisted(histories, h => h.DatasetId, snapshotDate);
 	}
 
 	/// <summary>
@@ -80,7 +81,8 @@ public abstract class MonitorControllerBase(IOptions<BigQueryOptions> bigQueryOp
 			IngestionStatusQuery.StatusHistorySql(Fq(Tables.OpportunityIngestion)),
 			IngestionStatusQuery.StatusHistoryParameters(snapshotDate.AddDays(-historyDays), snapshotDate));
 
-		return await rows.Select(IngestionStatusQuery.ParseStatusHistory).ToListAsync();
+		var histories = await rows.Select(IngestionStatusQuery.ParseStatusHistory).ToListAsync();
+		return await ExcludeDelisted(histories, h => h.DatasetId, snapshotDate);
 	}
 
 	/// <summary>
@@ -111,7 +113,60 @@ public abstract class MonitorControllerBase(IOptions<BigQueryOptions> bigQueryOp
 			FutureSupplyQuery.FutureSupplyParameters(
 				snapshotDate.AddDays(-historyDays), snapshotDate, ignoredKinds));
 
-		return await rows.Select(FutureSupplyQuery.ParseFutureSupply).ToListAsync();
+		var histories = await rows.Select(FutureSupplyQuery.ParseFutureSupply).ToListAsync();
+		return await ExcludeDelisted(histories, h => h.DatasetId, snapshotDate);
+	}
+
+	/// <summary>
+	/// The datasets the catalogues list as of <paramref name="snapshotDate"/>, or <c>null</c> when
+	/// <c>feed_ingestion</c> has no run on or before that day and the listing is unknown.
+	/// </summary>
+	/// <remarks>
+	/// Memoised per snapshot date for the life of the controller (one request), so the summary, which
+	/// runs several loaders, reads <c>feed_ingestion</c> once. See <see cref="DelistedDatasets"/> for
+	/// how a dataset counts as listed.
+	/// </remarks>
+	protected Task<IReadOnlySet<string>?> LoadListedDatasets(DateOnly snapshotDate)
+	{
+		if (!listedDatasets.TryGetValue(snapshotDate, out var listed))
+		{
+			listed = Load();
+			listedDatasets[snapshotDate] = listed;
+		}
+
+		return listed;
+
+		async Task<IReadOnlySet<string>?> Load()
+		{
+			var rows = await Query(
+				DelistedDatasetsQuery.RecentRunsSql(Fq(Tables.FeedIngestion)),
+				DelistedDatasetsQuery.RecentRunsParameters(snapshotDate, DelistedDatasets.RunsConsidered));
+
+			return DelistedDatasets.ListedDatasets(await rows.Select(DelistedDatasetsQuery.ParseRun).ToListAsync());
+		}
+	}
+
+	private readonly Dictionary<DateOnly, Task<IReadOnlySet<string>?>> listedDatasets = [];
+
+	/// <summary>
+	/// Drops the feeds whose current dataset the catalogues no longer list, so the monitors never report
+	/// on a dataset its system provider has delisted.
+	/// </summary>
+	/// <remarks>
+	/// Applied here, after the per-feed rows are aggregated and before any detector sees them, so every
+	/// monitor endpoint and the summary tiles built from the same loaders agree. Filtering on the feed's
+	/// attributed (latest) dataset rather than on raw rows keeps the full history of a feed whose
+	/// publisher moved hostname.
+	/// </remarks>
+	private async Task<List<T>> ExcludeDelisted<T>(List<T> feeds, Func<T, string> datasetOf, DateOnly snapshotDate)
+	{
+		if (feeds.Count == 0)
+		{
+			return feeds;
+		}
+
+		var listed = await LoadListedDatasets(snapshotDate);
+		return DelistedDatasets.ExcludeDelisted(feeds, datasetOf, listed).ToList();
 	}
 
 	/// <summary>
