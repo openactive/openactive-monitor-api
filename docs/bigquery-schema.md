@@ -461,17 +461,20 @@ status. There is no partitioning or clustering.
 | `dataset_url` | STRING | YES | The publisher's dataset the problems are on. Written from the create/update request body; every row in the data has one |
 | `jira_key` | STRING | YES | Jira ticket holding the publisher's reply, e.g. `OAT-3` |
 | `acknowledged` | BOOL | YES | Publisher ticked "we've received this notification" |
-| `response_status` | STRING | YES | `fixed`, `fixing`, `need_help` or `not_an_issue` |
+| `response_status` | STRING | YES | `fixed`, `fixing`, `need_help` or `not_an_issue`; the form's labels are mapped by the `Jira:StatusValues` setting |
 | `fix_by` | DATE | YES | When the publisher fixed it, or plans to |
 | `response_details` | STRING | YES | What they have done or plan to do, as plain text |
 | `response_organisation` | STRING | YES | Organisation typed on the form. Compare against `publisher_name` |
 | `responded_at` | TIMESTAMP | YES | When the reply was submitted in Jira, UTC |
+| `response_answers` | JSON | YES | Answers to any other form question, and any answer that no longer fits its own column, as `{ "label": "text" }` |
 
-The last seven columns are the publisher's reply, written only by
+The last eight columns are the publisher's reply, written only by
 `POST /admin/publisher-notifications/replies` when Jira posts a form submission. `PATCH` cannot
 touch them, because its `UPDATE` names no reply column — so neither a steward's edit nor the daily
 notification job can erase a reply. Only the latest reply per row is kept: Jira holds the history,
-and the API builds a link to the ticket from `jira_key` when the row is read. The publisher's email
+and the API builds a link to the ticket from `jira_key` when the row is read. `response_answers` is
+display-only: it holds answers to questions added to the form since, and any answer the API could
+not put in a column of its own, so editing the form never loses a reply. The publisher's email
 address stays in Jira and is deliberately not stored here.
 
 ## socio_data

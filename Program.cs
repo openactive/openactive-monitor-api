@@ -40,6 +40,9 @@ builder.Services.AddSingleton<ActivityVocabularySource>();
 builder.Services
 	.AddOptions<GitHubOptions>()
 	.BindConfiguration(GitHubOptions.SectionName);
+builder.Services
+	.AddOptions<JiraOptions>()
+	.BindConfiguration(JiraOptions.SectionName);
 
 // /admin/catalog-requests and /admin/tooling-issues read the GitHub REST API. A singleton for the same
 // reasons as the sources above, and to stay well inside GitHub's rate limit: one copy per day.
