@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections;
 using Google.Cloud.BigQuery.V2;
 using MonitorApi.Models;
@@ -253,6 +254,50 @@ internal static class PublisherNotificationsQuery
     /// <summary>Values for UpdateSql's @parameters. <paramref name="id"/> is the route id.</summary>
     public static BigQueryParameter[] UpdateParameters(string id, PublisherNotificationBody body) =>
         WriteParameters(id, body);
+    
+    /// <summary>
+    /// Write a publisher's reply onto their row. Names reply columns only, so a reply cannot
+    /// overwrite a steward's work and a steward's PATCH cannot erase a reply — the same protection
+    /// the computed profile columns get by never being stored at all.
+    /// </summary>
+    /// <remarks>
+    /// Only the latest reply is kept. Jira holds the history and <c>jira_key</c> links back to it, so
+    /// a publisher who replies twice simply corrects what the row says.
+    /// </remarks>
+    public static string UpdateReplySql(string table) =>
+    $"""
+    UPDATE {table}
+    SET jira_key = @jira_key,
+        acknowledged = @acknowledged,
+        response_status = @response_status,
+        fix_by = @fix_by,
+        response_details = @response_details,
+        response_organisation = @response_organisation,
+        responded_at = @responded_at,
+        response_answers = PARSE_JSON(@response_answers),
+        updated_at = CURRENT_TIMESTAMP()
+    WHERE id = @id
+    """;
+
+    /// <summary>Values for <see cref="UpdateReplySql"/>'s @parameters.</summary>
+    /// <remarks>
+    /// <c>response_answers</c> is sent as text and parsed by BigQuery, as <c>problems</c> is: the
+    /// client has no JSON parameter type. No answers is the JSON literal <c>null</c>, not an empty
+    /// object, so "they answered nothing extra" and "the column was never written" look the same.
+    /// </remarks>
+    public static BigQueryParameter[] ReplyParameters(PublisherReply reply) =>
+    [
+      new("id", BigQueryDbType.String, reply.Reference),
+      new("jira_key", BigQueryDbType.String, reply.JiraKey),
+      new("acknowledged", BigQueryDbType.Bool, reply.Acknowledged),
+      new("response_status", BigQueryDbType.String, reply.ResponseStatus),
+      new("fix_by", BigQueryDbType.Date, reply.FixBy?.ToDateTime(TimeOnly.MinValue)),
+      new("response_details", BigQueryDbType.String, reply.ResponseDetails),
+      new("response_organisation", BigQueryDbType.String, reply.ResponseOrganisation),
+      new("responded_at", BigQueryDbType.Timestamp, reply.RespondedAt),
+      new("response_answers", BigQueryDbType.String, reply.Answers.Count == 0 
+          ? "null" : JsonSerializer.Serialize(reply.Answers)),
+    ];
 
     private static BigQueryParameter[] WriteParameters(string id, PublisherNotificationBody body) =>
     [
