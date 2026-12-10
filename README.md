@@ -45,6 +45,7 @@ A separate `/admin` surface serves the admin dashboard, authenticated with its o
 - `POST /admin/publisher-notifications`: create a row
 - `PATCH /admin/publisher-notifications/{id}`: update a row (writable fields; UI chooses which)
 - `DELETE /admin/publisher-notifications/{id}`: delete a row
+- `POST /admin/publisher-notifications/replies`: record a publisher's reply from the Jira form (called by Jira; authenticated by the `X-Webhook-Secret` header, not the admin token)
 - `GET /admin/metric-snapshots`: the month-by-month metric series the KPI report is built from (optional source/field/period filters; not cached)
 - `POST /admin/metric-snapshots`: capture a batch of measurements; a measurement may be captured once
 
@@ -73,6 +74,11 @@ If the token is missing or invalid, the API returns:
 
 The `/admin` endpoints use `Api:AdminToken` in the same query parameter and answer
 `{ "message": "Please provide a valid admin token." }` instead.
+
+One `/admin` route is the exception. `POST /admin/publisher-notifications/replies` is called by Jira
+rather than the dashboard, so it takes no token at all: it checks a shared secret in the
+`X-Webhook-Secret` header against `Jira:WebhookSecret`. The admin token does not open it, in the
+header or the query string.
 
 ## Development
 

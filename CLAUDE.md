@@ -18,7 +18,7 @@ The project serves two independent consumers. Know which one you are working on 
 |                | Analytics platform | Admin dashboard |
 |---|---|---|
 | Routes | `/summary`, `/opportunities`, … | `/admin/*` |
-| Token | `Api:AccessToken` | `Api:AdminToken` |
+| Token | `Api:AccessToken` | `Api:AdminToken` (except the Jira reply webhook — see Auth) |
 | Code | `Controllers/ApiController.cs` | `Controllers/Admin/*` |
 | Responses | bare arrays / objects | `{ data, meta }` envelope |
 | Output cache | 4 hours | until 07:00 UTC daily |
@@ -41,7 +41,8 @@ Do not merge the two, and do not refactor `ApiController` while adding admin end
 | `Models/Admin/` | Admin wire contracts (`AdminPage<T>`, incident/trend models) |
 | `Services/Admin/` | Pure monitor logic and the SQL/parsing it runs on — no ASP.NET types |
 | `Tables.cs` | BigQuery table name constants — never hardcode a table name |
-| `ApiOptions.cs` / `BigQueryOptions.cs` / `ActivePlacesOptions.cs` | Bound from the `Api` / `BigQuery` / `ActivePlaces` config sections |
+| `ApiOptions.cs` / `BigQueryOptions.cs` / `ActivePlacesOptions.cs` / `GitHubOptions.cs` / `JiraOptions.cs` | Bound 
+from the `Api` / `BigQuery` / `ActivePlaces` / `GitHub` / `Jira` config sections |
 | `MonitorApi.Tests/` | Analytics integration tests against live BigQuery |
 | `MonitorApi.Admin.Tests/` | Admin tests: pure rule tests (no credentials) + endpoint tests |
 | `docs/development.md`, `docs/admin-api.md` | Endpoint lists and semantics — keep in sync with code |
@@ -59,7 +60,13 @@ Do not merge the two, and do not refactor `ApiController` while adding admin end
   credentials. Controllers load rows and hydrate output; they do not decide.
 - **Auth** is a single query-string token (`?token=`) checked in `ApiController.OnActionExecuting`
   against `Api:AccessToken`. Failure is `403` with `{ "message": "Please provide a valid token." }`.
-  There is no ASP.NET auth middleware.
+  There is no ASP.NET auth middleware. `AdminControllerBase.OnActionExecuting` does the same against
+  `Api:AdminToken`.
+  **One exception:** `PublisherRepliesController` overrides that filter and checks a shared secret in
+  the `X-Webhook-Secret` header against `Jira:WebhookSecret`, because Jira calls it and cannot hold a
+  token. That is also why it is its own controller — a filter covers every action on the controller
+  it is on, so sharing one would take the steward's routes out from behind the admin token. An
+  override is a second front door: gate only its own routes, and refuse by default when unset.
 - **Never interpolate user input into SQL.** Use `BigQueryParameter` (`@name` / `IN UNNEST(@name)`).
   Table names are interpolated only via `Fq(Tables.X)`.
 - **Filter semantics:** values within one parameter are OR'd, different parameters are AND'd.
@@ -79,7 +86,7 @@ Do not merge the two, and do not refactor `ApiController` while adding admin end
 dotnet build                                                      # build
 dotnet run                                                        # http://localhost:5268 (+ /scalar)
 dotnet test MonitorApi.Tests/MonitorApi.Tests.csproj              # analytics; needs BigQuery credentials
-dotnet test MonitorApi.Admin.Tests/MonitorApi.Admin.Tests.csproj  # admin; also needs Api:AdminToken
+dotnet test MonitorApi.Admin.Tests/MonitorApi.Admin.Tests.csproj  # admin; needs Api:AdminToken + Jira:WebhookSecret
 
 # admin detection rules only — pure, no credentials, ~40ms
 dotnet test MonitorApi.Admin.Tests/MonitorApi.Admin.Tests.csproj \
@@ -91,6 +98,12 @@ dotnet test MonitorApi.Admin.Tests/MonitorApi.Admin.Tests.csproj \
 `appsettings.Development.json` and `openactive-monitor-*.json` (the GCP service account key) are
 gitignored and must stay that way. Never paste token or credential values into commits, test
 fixtures, docs, or terminal output. `appsettings.json` holds empty placeholder keys only.
+
+`Jira:WebhookSecret` is one of those placeholders. The real value lives in
+`appsettings.Development.json` locally, in the `JIRA_WEBHOOK_SECRET` repository secret for CI, and in
+the `Jira__WebhookSecret` application setting on App Service. The admin tests need it — without it
+the reply webhook refuses everything, and the reply tests fail with a note saying which setting is
+missing.
 
 ## BigQuery
 - API data lives in BigQuery project `openactive-monitor`.
