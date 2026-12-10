@@ -44,6 +44,8 @@ internal static class PublisherNotificationsQuery
         n.id, n.publisher_id, n.publisher_name, n.dataset_url, n.problem_count, n.monitors,
                n.oldest_days_open, n.status, n.stakeholder, n.contact, n.date_contacted,
                n.notes, n.problems, n.created_at, n.updated_at,
+               n.jira_key, n.acknowledged, n.response_status, n.fix_by, n.response_details,
+               n.response_organisation, n.responded_at, n.response_answers,
                p.typical_opportunities, p.opportunity_share, p.provider
         """;
 
@@ -335,8 +337,15 @@ internal static class PublisherNotificationsQuery
     /// Turns one BigQuery row dictionary into the wire model.
     /// <c>id</c> is required; every other column is nullable and may be absent when NULL.
     /// </summary>
-    public static PublisherNotificationRow ParseRow(Dictionary<string, object> row) =>
-        new()
+    /// <param name="row">One row as the query returned it.</param>
+    /// <param name="jiraBaseUrl">
+    /// The Jira site, from <c>Jira:BaseUrl</c>, used to build <c>jira_url</c> from the stored key.
+    /// </param>
+    public static PublisherNotificationRow ParseRow(Dictionary<string, object> row, string jiraBaseUrl)
+    {
+        var jiraKey = row.GetValueOrDefault("jira_key") as string;
+
+        return new PublisherNotificationRow
         {
             Id = (string)row["id"],
             PublisherId = row.GetValueOrDefault("publisher_id") as string,
@@ -353,10 +362,29 @@ internal static class PublisherNotificationsQuery
             DateContacted = ParseDate(row.GetValueOrDefault("date_contacted")),
             CreatedAt = ParseTimestamp(row.GetValueOrDefault("created_at")),
             UpdatedAt = ParseTimestamp(row.GetValueOrDefault("updated_at")),
+            JiraKey = jiraKey,
+            JiraUrl = TicketUrl(jiraBaseUrl, jiraKey),
+            Acknowledged = BigQueryValueParser.AsBool(row.GetValueOrDefault("acknowledged")),
+            ResponseStatus = row.GetValueOrDefault("response_status") as string,
+            FixBy = ParseDate(row.GetValueOrDefault("fix_by")),
+            ResponseDetails = row.GetValueOrDefault("response_details") as string,
+            ResponseOrganisation = row.GetValueOrDefault("response_organisation") as string,
+            RespondedAt = ParseTimestamp(row.GetValueOrDefault("responded_at")),
+            ResponseAnswers = BigQueryValueParser.ParseJson(row.GetValueOrDefault("response_answers")),
             TypicalOpportunities = BigQueryValueParser.AsLong(row.GetValueOrDefault("typical_opportunities")),
             OpportunityShare = BigQueryValueParser.AsDouble(row.GetValueOrDefault("opportunity_share")),
             Provider = row.GetValueOrDefault("provider") as string,
         };
+    }
+
+    /// <summary>
+    /// Where to read a Jira ticket, or null when the publisher has not replied. Built on every read
+    /// rather than stored, so moving to another Jira site is a setting and not a rewrite of the table.
+    /// </summary>
+    private static string? TicketUrl(string baseUrl, string? key) =>
+        string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(baseUrl)
+            ? null
+            : $"{baseUrl.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}";
 
     /// <summary>
     /// BigQuery REPEATED STRING arrives as a sequence of strings.
