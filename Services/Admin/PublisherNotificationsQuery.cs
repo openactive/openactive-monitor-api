@@ -147,12 +147,21 @@ internal static class PublisherNotificationsQuery
         new("id", BigQueryDbType.String, id);
 
     /// <summary>
-    /// Status counts and alert totals: Slack thresholds on problems[], contact follow-up, and problems the
-    /// daily job has marked <c>resolved_on</c> that the publisher has not been told about since.
+    /// Status counts, reply counts and alert totals: Slack thresholds on problems[], contact follow-up,
+    /// and problems the daily job has marked <c>resolved_on</c> that the publisher has not been told
+    /// about since.
     /// </summary>
     /// <remarks>
     /// Mirrors <c>alert_reasons</c> in the dashboard's <c>monitors/publisher_notifications.py</c>; change both together.
     /// A resolved problem never counts towards a threshold, because its days_open stopped the day it closed.
+    ///
+    /// The status counters cover every value the column currently holds, so they add up to
+    /// <c>publishers</c>. <c>excluded</c> was previously uncounted, which left the buckets one short of
+    /// the total.
+    ///
+    /// The reply counters are deliberately not scoped alike. <c>responded</c> counts every publisher who
+    /// has ever answered, because it measures how well the emails land. <c>awaiting_response</c> and
+    /// <c>need_help</c> count only rows a steward still has work on, because they are queues to act on.
     /// </remarks>
     public static string SummarySql(string table) =>
        $"""
@@ -161,7 +170,18 @@ internal static class PublisherNotificationsQuery
               COUNTIF(status = 'in_progress') AS in_progress,
               COUNTIF(status = 'resolved') AS resolved,
               COUNTIF(status = 'closed') AS closed,
+              COUNTIF(status = 'excluded') AS excluded,
               COUNTIF(date_contacted IS NULL AND status IN ('open', 'in_progress')) AS never_contacted,
+              COUNTIF(responded_at IS NOT NULL) AS responded,
+              COUNTIF(
+                date_contacted IS NOT NULL
+                AND responded_at IS NULL
+                AND status IN ('open', 'in_progress')
+              ) AS awaiting_response,
+              COUNTIF(
+                response_status = 'need_help'
+                AND status IN ('open', 'in_progress')
+              ) AS need_help,
               COUNTIF(
                 (
                   status IN ('open', 'in_progress')
@@ -329,7 +349,11 @@ internal static class PublisherNotificationsQuery
             InProgress = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("in_progress")) ?? 0),
             Resolved = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("resolved")) ?? 0),
             Closed = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("closed")) ?? 0),
+            Excluded = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("excluded")) ?? 0),
             NeverContacted = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("never_contacted")) ?? 0),
+            Responded = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("responded")) ?? 0),
+            AwaitingResponse = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("awaiting_response")) ?? 0),
+            NeedHelp = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("need_help")) ?? 0),
             Alerts = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("alerts")) ?? 0),
         };
 
