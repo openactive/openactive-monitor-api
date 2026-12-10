@@ -9,6 +9,7 @@ namespace MonitorApi.Admin.Tests.Notifications;
 /// Live BigQuery tests for publisher notification CRUD. Seeds a unique dummy row, checks envelopes
 /// and round-trips, then deletes it. Never asserts absolute estate counts.
 /// </summary>
+[Collection(PublisherNotificationsWrites.Name)]
 public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : IClassFixture<AdminApiFixture>
 {
 	private const string ListRoute = "/admin/publisher-notifications";
@@ -57,6 +58,32 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 		}
 	}
 
+	/// <summary>
+	/// Every row carries the reply keys whether or not the publisher has replied, so the dashboard can
+	/// bind them without checking for their presence first.
+	/// </summary>
+	[Fact]
+	public async Task List_CarriesTheReplyFields()
+	{
+		using var client = _fixture.CreateClient();
+		var response = await client.GetAsync(_fixture.WithAdminToken(ListRoute));
+		Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+		using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		foreach (var row in json.RootElement.GetProperty("data").EnumerateArray())
+		{
+			Assert.True(row.TryGetProperty("jira_key", out _));
+			Assert.True(row.TryGetProperty("jira_url", out _));
+			Assert.True(row.TryGetProperty("acknowledged", out _));
+			Assert.True(row.TryGetProperty("response_status", out _));
+			Assert.True(row.TryGetProperty("fix_by", out _));
+			Assert.True(row.TryGetProperty("response_details", out _));
+			Assert.True(row.TryGetProperty("response_organisation", out _));
+			Assert.True(row.TryGetProperty("responded_at", out _));
+			Assert.True(row.TryGetProperty("response_answers", out _));
+		}
+	}
+
 	[Fact]
 	public async Task Summary_ReturnsDocumentEnvelopeWithNonNegativeCounts()
 	{
@@ -78,6 +105,16 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 		Assert.True(summary.Resolved >= 0);
 		Assert.True(summary.Closed >= 0);
 		Assert.True(summary.NeverContacted >= 0);
+		Assert.True(summary.Excluded >= 0);
+		Assert.True(summary.Responded >= 0);
+		Assert.True(summary.AwaitingResponse >= 0);
+		Assert.True(summary.NeedHelp >= 0);
+
+		// Every value the status column holds has a bucket, so the buckets account for every row.
+		// This goes red if a new status appears uncounted — which is exactly when to hear about it.
+		Assert.Equal(
+			summary.Publishers,
+			summary.Open + summary.InProgress + summary.Resolved + summary.Closed + summary.Excluded);
 		Assert.True(summary.Alerts >= 0);
 	}
 

@@ -19,6 +19,7 @@ public sealed class AdminApiFixture : WebApplicationFactory<Program>
 {
 	private string adminToken = "";
 	private string publicAccessToken = "";
+	private string webhookSecret = "";
 
 	/// <summary>The configured <c>Api:AdminToken</c>.</summary>
 	public string AdminToken
@@ -37,6 +38,19 @@ public sealed class AdminApiFixture : WebApplicationFactory<Program>
 		{
 			EnsureConfigurationRead();
 			return publicAccessToken;
+		}
+	}
+
+	/// <summary>
+	/// The configured <c>Jira:WebhookSecret</c>, which the reply webhook checks instead of a token.
+	/// Empty when unset; the reply tests fail with an explanation rather than a bare 403.
+	/// </summary>
+	public string WebhookSecret
+	{
+		get
+		{
+			EnsureConfigurationRead();
+			return webhookSecret;
 		}
 	}
 
@@ -61,6 +75,7 @@ public sealed class AdminApiFixture : WebApplicationFactory<Program>
 			var credentials = built["BigQuery:Credentials"];
 			adminToken = built["Api:AdminToken"] ?? "";
 			publicAccessToken = built["Api:AccessToken"] ?? "";
+			webhookSecret = built["Jira:WebhookSecret"] ?? "";
 
 			if (string.IsNullOrWhiteSpace(adminToken))
 			{
