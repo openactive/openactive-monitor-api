@@ -43,7 +43,7 @@ public class FeedQualityEndpointTests(ApiFixture fixture) : IClassFixture<ApiFix
 	public async Task PublisherFilter_ReturnsNonEmptySubsetOfUnfiltered()
 	{
 		var unfiltered = await Get("");
-		var filtered = await Get("?publisher=Active%20Hartlepool");
+		var filtered = await Get("?publisher=Hartlepool%20Borough%20Council");
 
 		Assert.NotEmpty(filtered);
 		Assert.True(filtered.Length < unfiltered.Length);

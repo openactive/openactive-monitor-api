@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections;
 using Google.Cloud.BigQuery.V2;
 using MonitorApi.Models;
@@ -43,6 +44,8 @@ internal static class PublisherNotificationsQuery
         n.id, n.publisher_id, n.publisher_name, n.dataset_url, n.problem_count, n.monitors,
                n.oldest_days_open, n.status, n.stakeholder, n.contact, n.date_contacted,
                n.notes, n.problems, n.created_at, n.updated_at,
+               n.jira_key, n.acknowledged, n.response_status, n.fix_by, n.response_details,
+               n.response_organisation, n.responded_at, n.response_answers,
                p.typical_opportunities, p.opportunity_share, p.provider
         """;
 
@@ -144,12 +147,21 @@ internal static class PublisherNotificationsQuery
         new("id", BigQueryDbType.String, id);
 
     /// <summary>
-    /// Status counts and alert totals: Slack thresholds on problems[], contact follow-up, and problems the
-    /// daily job has marked <c>resolved_on</c> that the publisher has not been told about since.
+    /// Status counts, reply counts and alert totals: Slack thresholds on problems[], contact follow-up,
+    /// and problems the daily job has marked <c>resolved_on</c> that the publisher has not been told
+    /// about since.
     /// </summary>
     /// <remarks>
     /// Mirrors <c>alert_reasons</c> in the dashboard's <c>monitors/publisher_notifications.py</c>; change both together.
     /// A resolved problem never counts towards a threshold, because its days_open stopped the day it closed.
+    ///
+    /// The status counters cover every value the column currently holds, so they add up to
+    /// <c>publishers</c>. <c>excluded</c> was previously uncounted, which left the buckets one short of
+    /// the total.
+    ///
+    /// The reply counters are deliberately not scoped alike. <c>responded</c> counts every publisher who
+    /// has ever answered, because it measures how well the emails land. <c>awaiting_response</c> and
+    /// <c>need_help</c> count only rows a steward still has work on, because they are queues to act on.
     /// </remarks>
     public static string SummarySql(string table) =>
        $"""
@@ -158,7 +170,18 @@ internal static class PublisherNotificationsQuery
               COUNTIF(status = 'in_progress') AS in_progress,
               COUNTIF(status = 'resolved') AS resolved,
               COUNTIF(status = 'closed') AS closed,
+              COUNTIF(status = 'excluded') AS excluded,
               COUNTIF(date_contacted IS NULL AND status IN ('open', 'in_progress')) AS never_contacted,
+              COUNTIF(responded_at IS NOT NULL) AS responded,
+              COUNTIF(
+                date_contacted IS NOT NULL
+                AND responded_at IS NULL
+                AND status IN ('open', 'in_progress')
+              ) AS awaiting_response,
+              COUNTIF(
+                response_status = 'need_help'
+                AND status IN ('open', 'in_progress')
+              ) AS need_help,
               COUNTIF(
                 (
                   status IN ('open', 'in_progress')
@@ -253,6 +276,50 @@ internal static class PublisherNotificationsQuery
     /// <summary>Values for UpdateSql's @parameters. <paramref name="id"/> is the route id.</summary>
     public static BigQueryParameter[] UpdateParameters(string id, PublisherNotificationBody body) =>
         WriteParameters(id, body);
+    
+    /// <summary>
+    /// Write a publisher's reply onto their row. Names reply columns only, so a reply cannot
+    /// overwrite a steward's work and a steward's PATCH cannot erase a reply — the same protection
+    /// the computed profile columns get by never being stored at all.
+    /// </summary>
+    /// <remarks>
+    /// Only the latest reply is kept. Jira holds the history and <c>jira_key</c> links back to it, so
+    /// a publisher who replies twice simply corrects what the row says.
+    /// </remarks>
+    public static string UpdateReplySql(string table) =>
+    $"""
+    UPDATE {table}
+    SET jira_key = @jira_key,
+        acknowledged = @acknowledged,
+        response_status = @response_status,
+        fix_by = @fix_by,
+        response_details = @response_details,
+        response_organisation = @response_organisation,
+        responded_at = @responded_at,
+        response_answers = PARSE_JSON(@response_answers),
+        updated_at = CURRENT_TIMESTAMP()
+    WHERE id = @id
+    """;
+
+    /// <summary>Values for <see cref="UpdateReplySql"/>'s @parameters.</summary>
+    /// <remarks>
+    /// <c>response_answers</c> is sent as text and parsed by BigQuery, as <c>problems</c> is: the
+    /// client has no JSON parameter type. No answers is the JSON literal <c>null</c>, not an empty
+    /// object, so "they answered nothing extra" and "the column was never written" look the same.
+    /// </remarks>
+    public static BigQueryParameter[] ReplyParameters(PublisherReply reply) =>
+    [
+      new("id", BigQueryDbType.String, reply.Reference),
+      new("jira_key", BigQueryDbType.String, reply.JiraKey),
+      new("acknowledged", BigQueryDbType.Bool, reply.Acknowledged),
+      new("response_status", BigQueryDbType.String, reply.ResponseStatus),
+      new("fix_by", BigQueryDbType.Date, reply.FixBy?.ToDateTime(TimeOnly.MinValue)),
+      new("response_details", BigQueryDbType.String, reply.ResponseDetails),
+      new("response_organisation", BigQueryDbType.String, reply.ResponseOrganisation),
+      new("responded_at", BigQueryDbType.Timestamp, reply.RespondedAt),
+      new("response_answers", BigQueryDbType.String, reply.Answers.Count == 0 
+          ? "null" : JsonSerializer.Serialize(reply.Answers)),
+    ];
 
     private static BigQueryParameter[] WriteParameters(string id, PublisherNotificationBody body) =>
     [
@@ -282,7 +349,11 @@ internal static class PublisherNotificationsQuery
             InProgress = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("in_progress")) ?? 0),
             Resolved = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("resolved")) ?? 0),
             Closed = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("closed")) ?? 0),
+            Excluded = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("excluded")) ?? 0),
             NeverContacted = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("never_contacted")) ?? 0),
+            Responded = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("responded")) ?? 0),
+            AwaitingResponse = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("awaiting_response")) ?? 0),
+            NeedHelp = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("need_help")) ?? 0),
             Alerts = (int)(BigQueryValueParser.AsLong(row?.GetValueOrDefault("alerts")) ?? 0),
         };
 
@@ -290,8 +361,15 @@ internal static class PublisherNotificationsQuery
     /// Turns one BigQuery row dictionary into the wire model.
     /// <c>id</c> is required; every other column is nullable and may be absent when NULL.
     /// </summary>
-    public static PublisherNotificationRow ParseRow(Dictionary<string, object> row) =>
-        new()
+    /// <param name="row">One row as the query returned it.</param>
+    /// <param name="jiraBaseUrl">
+    /// The Jira site, from <c>Jira:BaseUrl</c>, used to build <c>jira_url</c> from the stored key.
+    /// </param>
+    public static PublisherNotificationRow ParseRow(Dictionary<string, object> row, string jiraBaseUrl)
+    {
+        var jiraKey = row.GetValueOrDefault("jira_key") as string;
+
+        return new PublisherNotificationRow
         {
             Id = (string)row["id"],
             PublisherId = row.GetValueOrDefault("publisher_id") as string,
@@ -308,10 +386,29 @@ internal static class PublisherNotificationsQuery
             DateContacted = ParseDate(row.GetValueOrDefault("date_contacted")),
             CreatedAt = ParseTimestamp(row.GetValueOrDefault("created_at")),
             UpdatedAt = ParseTimestamp(row.GetValueOrDefault("updated_at")),
+            JiraKey = jiraKey,
+            JiraUrl = TicketUrl(jiraBaseUrl, jiraKey),
+            Acknowledged = BigQueryValueParser.AsBool(row.GetValueOrDefault("acknowledged")),
+            ResponseStatus = row.GetValueOrDefault("response_status") as string,
+            FixBy = ParseDate(row.GetValueOrDefault("fix_by")),
+            ResponseDetails = row.GetValueOrDefault("response_details") as string,
+            ResponseOrganisation = row.GetValueOrDefault("response_organisation") as string,
+            RespondedAt = ParseTimestamp(row.GetValueOrDefault("responded_at")),
+            ResponseAnswers = BigQueryValueParser.ParseJson(row.GetValueOrDefault("response_answers")),
             TypicalOpportunities = BigQueryValueParser.AsLong(row.GetValueOrDefault("typical_opportunities")),
             OpportunityShare = BigQueryValueParser.AsDouble(row.GetValueOrDefault("opportunity_share")),
             Provider = row.GetValueOrDefault("provider") as string,
         };
+    }
+
+    /// <summary>
+    /// Where to read a Jira ticket, or null when the publisher has not replied. Built on every read
+    /// rather than stored, so moving to another Jira site is a setting and not a rewrite of the table.
+    /// </summary>
+    private static string? TicketUrl(string baseUrl, string? key) =>
+        string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(baseUrl)
+            ? null
+            : $"{baseUrl.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}";
 
     /// <summary>
     /// BigQuery REPEATED STRING arrives as a sequence of strings.

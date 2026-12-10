@@ -32,6 +32,7 @@ jobs:
           DATASET_ID: ${{ secrets.BIGQUERY_DATASET_ID }}
           ACCESS_TOKEN: ${{ secrets.API_ACCESS_TOKEN }}
           ADMIN_TOKEN: ${{ secrets.API_ADMIN_TOKEN }}
+          JIRA_WEBHOOK_SECRET: ${{ secrets.JIRA_WEBHOOK_SECRET }}
         run: |
           cat > appsettings.Development.json <<EOF
           {
@@ -43,6 +44,9 @@ jobs:
             "Api": {
               "AccessToken": "$ACCESS_TOKEN",
               "AdminToken": "$ADMIN_TOKEN"
+            },
+            "Jira": {
+              "WebhookSecret": "$JIRA_WEBHOOK_SECRET"
             }
           }
           EOF

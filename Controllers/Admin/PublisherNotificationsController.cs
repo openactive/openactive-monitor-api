@@ -13,16 +13,20 @@ namespace MonitorApi.Controllers.Admin;
 [OutputCache(NoStore = true)]
 public class PublisherNotificationsController(
 	IOptions<BigQueryOptions> bigQueryOptions,
-	IOptions<ApiOptions> apiOptions)
+	IOptions<ApiOptions> apiOptions,
+	IOptions<JiraOptions> jiraOptions)
 	: AdminControllerBase(bigQueryOptions, apiOptions)
 {
+	private readonly JiraOptions jira = jiraOptions.Value;
+
 	/// <summary>
-	/// List publisher notification rows. Each row also carries three read-only fields computed when it
-	/// is read, never stored: <c>typical_opportunities</c> (the median daily future-opportunity total of
-	/// the publisher's feeds over the last 120 days, every feed kind counted as reported),
-	/// <c>opportunity_share</c> (that figure over the sum of every publisher's, 0 to 1) and
-	/// <c>provider</c> (the host of the platform publishing the publisher's catalogue). Each is null when
-	/// unknown.
+	/// List publisher notification rows. Beyond the stored fields each row carries the publisher's
+	/// reply, if they have sent one, and four read-only fields computed when the row is read and never
+	/// stored: <c>typical_opportunities</c> (the median daily future-opportunity total of the
+	/// publisher's feeds over the last 120 days, every feed kind counted as reported),
+	/// <c>opportunity_share</c> (that figure over the sum of every publisher's, 0 to 1),
+	/// <c>provider</c> (the host of the platform publishing the publisher's catalogue) and
+	/// <c>jira_url</c> (the ticket holding the reply). Each is null when unknown.
 	/// </summary>
 	[HttpGet("publisher-notifications")]
 	[ProducesResponseType(typeof(AdminPage<PublisherNotificationRow>), StatusCodes.Status200OK)]
@@ -38,7 +42,7 @@ public class PublisherNotificationsController(
 				Fq(Tables.PublisherNotifications), Fq(Tables.OpportunityIngestion), Fq(Tables.Feeds)),
 			PublisherNotificationsQuery.ProfileWindowParameter(today)))
 		{
-			rows.Add(PublisherNotificationsQuery.ParseRow(row));
+			rows.Add(PublisherNotificationsQuery.ParseRow(row, jira.BaseUrl));
 		}
 
 		return Ok(Paginate(rows, page, page_size, today));
@@ -89,7 +93,7 @@ public class PublisherNotificationsController(
 
 		var row = await ReadRow(body.Id);
 
-		var parsed = PublisherNotificationsQuery.ParseRow(row!);
+		var parsed = PublisherNotificationsQuery.ParseRow(row!, jira.BaseUrl);
 		var snapshotDate = DateOnly.FromDateTime(DateTime.UtcNow);
 		return StatusCode(StatusCodes.Status201Created, Document(parsed, snapshotDate));
 	}
@@ -119,7 +123,7 @@ public class PublisherNotificationsController(
 
 		var row = await ReadRow(id);
 
-		var parsed = PublisherNotificationsQuery.ParseRow(row!);
+		var parsed = PublisherNotificationsQuery.ParseRow(row!, jira.BaseUrl);
 		var snapshotDate = DateOnly.FromDateTime(DateTime.UtcNow);
 		return Ok(Document(parsed, snapshotDate));
 	}

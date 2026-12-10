@@ -450,7 +450,7 @@ status. There is no partitioning or clustering.
 | `problem_count` | INT64 | YES | How many monitoring problems this publisher currently has |
 | `monitors` | ARRAY&lt;STRING&gt; | **NO** | Ids of the monitors involved, e.g. `single_feed_stall`, `feed_ingestion_error` |
 | `oldest_days_open` | INT64 | YES | Age in days of the longest-running problem |
-| `status` | STRING | YES | Work status: `open`, `closed` or `in_progress`. Only `open` is in the data so far. |
+| `status` | STRING | YES | Work status. `open`, `in_progress`, `resolved` and `closed` each have a counter in the summary; `excluded` also occurs in the data and has none |
 | `stakeholder` | STRING | YES | Who is responsible for contacting this publisher, i.e. who sent the email |
 | `contact` | STRING | YES | Who was emailed. Currently a dummy address. |
 | `date_contacted` | DATE | YES | Date the email was sent |
@@ -458,7 +458,24 @@ status. There is no partitioning or clustering.
 | `problems` | JSON | YES | JSON list of the problems and evidence used in the email draft |
 | `created_at` | TIMESTAMP | YES | When the row was first created, UTC |
 | `updated_at` | TIMESTAMP | YES | When the row was last changed, UTC |
-| `dataset_url` | STRING | YES | |
+| `dataset_url` | STRING | YES | The publisher's dataset the problems are on. Written from the create/update request body; every row in the data has one |
+| `jira_key` | STRING | YES | Jira ticket holding the publisher's reply, e.g. `OAT-3` |
+| `acknowledged` | BOOL | YES | Publisher ticked "we've received this notification" |
+| `response_status` | STRING | YES | `fixed`, `fixing`, `need_help` or `not_an_issue`; the form's labels are mapped by the `Jira:StatusValues` setting |
+| `fix_by` | DATE | YES | When the publisher fixed it, or plans to |
+| `response_details` | STRING | YES | What they have done or plan to do, as plain text |
+| `response_organisation` | STRING | YES | Organisation typed on the form. Compare against `publisher_name` |
+| `responded_at` | TIMESTAMP | YES | When the reply was submitted in Jira, UTC |
+| `response_answers` | JSON | YES | Answers to any other form question, and any answer that no longer fits its own column, as `{ "label": "text" }` |
+
+The last eight columns are the publisher's reply, written only by
+`POST /admin/publisher-notifications/replies` when Jira posts a form submission. `PATCH` cannot
+touch them, because its `UPDATE` names no reply column — so neither a steward's edit nor the daily
+notification job can erase a reply. Only the latest reply per row is kept: Jira holds the history,
+and the API builds a link to the ticket from `jira_key` when the row is read. `response_answers` is
+display-only: it holds answers to questions added to the form since, and any answer the API could
+not put in a column of its own, so editing the form never loses a reply. The publisher's email
+address stays in Jira and is deliberately not stored here.
 
 ## socio_data
 
