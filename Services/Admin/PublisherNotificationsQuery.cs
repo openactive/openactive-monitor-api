@@ -162,6 +162,16 @@ internal static class PublisherNotificationsQuery
     /// The reply counters are deliberately not scoped alike. <c>responded</c> counts every publisher who
     /// has ever answered, because it measures how well the emails land. <c>awaiting_response</c> and
     /// <c>need_help</c> count only rows a steward still has work on, because they are queues to act on.
+    ///
+    /// <c>alerts</c> raises a row for: never contacted; contacted and not followed up in 5 days,
+    /// unless a <c>fixed</c> or <c>fixing</c> reply carries a <c>fix_by</c> that has not arrived;
+    /// a problem past its threshold; a problem resolved since the publisher last heard from us; a
+    /// reply asking for help, including one whose status the parser could not read; and a
+    /// <c>fixing</c> reply whose promised date has gone by. A row trips once however many apply.
+    ///
+    /// The dashboard escalates a contacted row with no reply from "Follow up" to "No reply" after
+    /// 10 days. That changes the wording it shows, not whether the row alerts, so this counter has
+    /// no 10-day condition and needs none.
     /// </remarks>
     public static string SummarySql(string table) =>
        $"""
@@ -184,10 +194,25 @@ internal static class PublisherNotificationsQuery
               ) AS need_help,
               COUNTIF(
                 (
+                  -- Never contacted is chased whatever the row says afterwards: the dashboard
+                  -- returns this before it looks at any reply, so no promise holds it back.
                   status IN ('open', 'in_progress')
-                  AND (
-                    date_contacted IS NULL
-                    OR date_contacted < DATE_SUB(CURRENT_DATE(), INTERVAL 5 DAY)
+                  AND date_contacted IS NULL
+                )
+                OR (
+                  -- Contacted and overdue a follow-up, unless a live promise holds the chase
+                  -- back. A row with no reply escalates its wording at 10 days on the
+                  -- dashboard but counts here either way, so only the suppression moves this
+                  -- number.
+                  --
+                  -- IFNULL is load-bearing. Without it the comparison yields NULL for a row
+                  -- with no reply, NOT NULL is NULL, and COUNTIF drops the row -- silently
+                  -- unalerting every publisher who has not answered.
+                  status IN ('open', 'in_progress')
+                  AND date_contacted < DATE_SUB(CURRENT_DATE(), INTERVAL 5 DAY)
+                  AND NOT IFNULL(
+                    response_status IN ('fixed', 'fixing') AND fix_by >= CURRENT_DATE(),
+                    FALSE
                   )
                 )
                 OR (
@@ -230,6 +255,27 @@ internal static class PublisherNotificationsQuery
                         OR date_contacted < SAFE_CAST(JSON_VALUE(problem, '$.resolved_on') AS DATE)
                       )
                   )
+                )
+                OR (
+                  -- The publisher asked for help: in the dropdown, or in words the form no
+                  -- longer offers. The second case keys on the answer being present in
+                  -- response_answers, not on a null response_status -- a null also covers a
+                  -- publisher who left the dropdown blank, which needs nobody.
+                  status IN ('open', 'in_progress')
+                  AND (
+                    response_status = 'need_help'
+                    OR (
+                      responded_at IS NOT NULL
+                      AND JSON_VALUE(response_answers, '$."{JiraReplyParser.UnreadableStatusKey}"') IS NOT NULL
+                    )
+                  )
+                )
+                OR (
+                  -- A promised fix date that has gone by. Only 'fixing' promises anything: a
+                  -- 'fixed' row's date is when they say they fixed it, not a date to chase.
+                  status IN ('open', 'in_progress')
+                  AND response_status = 'fixing'
+                  AND fix_by < CURRENT_DATE()
                 )
               ) AS alerts
        FROM {table}
