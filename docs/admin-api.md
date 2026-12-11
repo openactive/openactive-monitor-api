@@ -91,7 +91,7 @@ figures past the refresh or re-scan the ingestion history for nothing.
 Entries vary by the full query string, so changing any parameter (including the token) is a separate
 entry. Only `200` responses are cached — a `403` from a bad token is not. **When checking a change by
 hand, expect the previous body**: restart the app, or vary a parameter, to force a fresh query.
-**Exception:** `/admin/publisher-notifications` (list, summary, create, update, delete) is not
+**Exception:** `/admin/publisher-notifications` (list, summary, create, update, delete, replies) is not
 cached — stewards need writes to show up immediately.
 
 ## Endpoints
@@ -1726,11 +1726,28 @@ Counts for the whole table: `publishers`, `open`, `in_progress`, `resolved`, `cl
 The five status counters cover every value the column holds, so they add up to `publishers`.
 
 `resolved` is the status the stewards dashboard's daily job sets on a row whose problems have
-all cleared by themselves; a steward reviews it and closes it. `alerts` counts the rows that
-need attention, by the dashboard's rules: an Open or In progress row never contacted, not
-contacted for more than 5 days, or with a problem past its alert threshold; or a problem
-resolved since the publisher last heard from us, on an In progress row or on a Resolved row
-with a contact date.
+all cleared by themselves; a steward reviews it and closes it.
+
+`alerts` counts the rows that need attention, by the dashboard's rules. A row counts once,
+however many of these apply:
+
+| Raised when | Notes |
+|---|---|
+| Never contacted | An Open or In progress row with no `date_contacted`. Nothing holds this back: a row nobody has written to is chased whatever else it says. |
+| No follow-up for more than 5 days | Held back while a `fixed` or `fixing` reply carries a `fix_by` that has not arrived — we are waiting by agreement, and chasing before the date is noise. A publisher who asked for help and happened to give a date has promised nothing, so that row is still chased. |
+| A problem past its alert threshold | 5 days for `dataset_stall`, 10 for `feed_ingestion_error`, 10 for a `single_feed_stall` on a Slot or ScheduledSession feed. A resolved problem never counts, because its `days_open` stopped the day it closed. |
+| A problem resolved since the publisher last heard from us | On an In progress row, or a Resolved row with a contact date. |
+| The publisher asked for help | `response_status` is `need_help`, **or** they answered with a status the parser could not read. |
+| A promised fix date has gone by | `response_status` is `fixing` and `fix_by` is before today. A `fixed` row's date is when they say they fixed it, not a date to chase. |
+
+The second reply rule above is keyed on `response_answers` holding a `Response status` entry, not
+on `response_status` being null — a null also covers a publisher who simply left the dropdown
+blank, which needs nobody. Without it a renamed form option would drop that publisher out of every
+queue: counted as responded, so not awaiting a reply, and not `need_help` either.
+
+The dashboard escalates the wording on a contacted row with no reply from "Follow up" to "No reply"
+after 10 days. That changes what a steward reads, not whether the row alerts, so this counter has no
+10-day condition.
 
 The three reply counters are deliberately not scoped alike. `responded` counts every publisher who
 has ever answered, whatever state their row is in now, because it measures how well the emails land.
