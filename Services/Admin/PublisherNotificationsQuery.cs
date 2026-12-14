@@ -42,7 +42,7 @@ internal static class PublisherNotificationsQuery
         """
         n.id, n.publisher_id, n.publisher_name, n.dataset_url, n.problem_count, n.monitors,
                n.oldest_days_open, n.status, n.stakeholder, n.contact, n.date_contacted,
-               n.notes, n.problems, n.created_at, n.updated_at,
+               n.notes, n.problems, n.outcomes, n.created_at, n.updated_at,
                p.typical_opportunities, p.opportunity_share, p.provider
         """;
 
@@ -127,7 +127,7 @@ internal static class PublisherNotificationsQuery
         $"""
         SELECT id, publisher_id, publisher_name, dataset_url, problem_count, monitors,
                oldest_days_open, status, stakeholder, contact, date_contacted,
-               notes, problems, created_at, updated_at
+               notes, problems, outcomes, created_at, updated_at
         FROM {table}
         WHERE id = @id
         """;
@@ -218,11 +218,11 @@ internal static class PublisherNotificationsQuery
        INSERT INTO {table} (
          id, publisher_id, publisher_name, dataset_url, problem_count, monitors,
          oldest_days_open, status, stakeholder, contact, date_contacted,
-         notes, problems, created_at, updated_at
+         notes, problems, outcomes, created_at, updated_at
        ) VALUES (
          @id, @publisher_id, @publisher_name, @dataset_url, @problem_count, @monitors,
          @oldest_days_open, @status, @stakeholder, @contact, @date_contacted,
-         @notes, PARSE_JSON(@problems), CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()
+         @notes, PARSE_JSON(@problems), PARSE_JSON(@outcomes), CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()
        )
        """;
 
@@ -246,6 +246,7 @@ internal static class PublisherNotificationsQuery
 		    date_contacted = @date_contacted,
 		    notes = @notes,
 		    problems = PARSE_JSON(@problems),
+		    outcomes = PARSE_JSON(@outcomes),
 		    updated_at = CURRENT_TIMESTAMP()
 		WHERE id = @id
 		""";
@@ -269,6 +270,7 @@ internal static class PublisherNotificationsQuery
         new("date_contacted", BigQueryDbType.Date, body.DateContacted?.ToDateTime(TimeOnly.MinValue)),
         new("notes", BigQueryDbType.String, body.Notes),
         new("problems", BigQueryDbType.String, body.Problems?.GetRawText() ?? "null"),
+        new("outcomes", BigQueryDbType.String, body.Outcomes?.GetRawText() ?? "null"),
     ];
 
     /// <summary>
@@ -305,6 +307,7 @@ internal static class PublisherNotificationsQuery
             Notes = row.GetValueOrDefault("notes") as string,
             Monitors = ParseMonitors(row.GetValueOrDefault("monitors")),
             Problems = BigQueryValueParser.ParseJson(row.GetValueOrDefault("problems")),
+            Outcomes = BigQueryValueParser.ParseJson(row.GetValueOrDefault("outcomes")),
             DateContacted = ParseDate(row.GetValueOrDefault("date_contacted")),
             CreatedAt = ParseTimestamp(row.GetValueOrDefault("created_at")),
             UpdatedAt = ParseTimestamp(row.GetValueOrDefault("updated_at")),

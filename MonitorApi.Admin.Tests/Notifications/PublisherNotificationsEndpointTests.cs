@@ -102,6 +102,9 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 				Stakeholder = "Test Steward",
 				Contact = "dummy.publisher@example.org",
 				Notes = "endpoint test seed",
+				Outcomes = JsonDocument.Parse(
+					"""[{"incident_key":"single_feed_stall:feed:test","resolution":"not_fixed","metrics":[]}]""")
+					.RootElement,
 			};
 
 			var createResponse = await client.PostAsJsonAsync(
@@ -118,6 +121,7 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 			Assert.Equal(createBody.DatasetUrl, created.Data.DatasetUrl);
 			Assert.NotNull(created.Data.CreatedAt);
 			Assert.NotNull(created.Data.UpdatedAt);
+			Assert.Equal("not_fixed", created.Data.Outcomes!.Value[0].GetProperty("resolution").GetString());
 
 			// The table has no primary key, so the controller enforces the id's uniqueness itself.
 			var duplicateResponse = await client.PostAsJsonAsync(
@@ -145,6 +149,11 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 				Contact = "dummy.publisher@example.org",
 				DateContacted = DateOnly.FromDateTime(DateTime.UtcNow),
 				Notes = "endpoint test updated",
+				Outcomes = JsonDocument.Parse(
+					"""
+					[{"incident_key":"single_feed_stall:feed:test","resolution":"fixed",
+					  "metrics":[{"metric":"failing_feeds_recovered","before":1,"after":0,"value":1}]}]
+					""").RootElement,
 			};
 
 			var updateResponse = await client.PatchAsJsonAsync(
@@ -161,11 +170,26 @@ public class PublisherNotificationsEndpointTests(AdminApiFixture fixture) : ICla
 			Assert.Equal(2, updated.Data.Monitors.Count);
 			Assert.Equal("endpoint test updated", updated.Data.Notes);
 			Assert.Equal(updateBody.DatasetUrl, updated.Data.DatasetUrl);
+			var outcome = updated.Data.Outcomes!.Value[0];
+			Assert.Equal("fixed", outcome.GetProperty("resolution").GetString());
+			Assert.Equal(1, outcome.GetProperty("metrics")[0].GetProperty("value").GetDouble());
 
 			// The profile is computed per publisher name; this dummy publisher has no feeds, so it has none.
 			Assert.Null(updated.Data.TypicalOpportunities);
 			Assert.Null(updated.Data.OpportunityShare);
 			Assert.Null(updated.Data.Provider);
+
+			// PATCH overwrites every column: a body without outcomes clears them.
+			var clearResponse = await client.PatchAsJsonAsync(
+				_fixture.WithAdminToken($"{ListRoute}/{id}"),
+				new PublisherNotificationBody { Id = id, PublisherName = createBody.PublisherName, Status = "in_progress" },
+				JsonOptions);
+			Assert.Equal(HttpStatusCode.OK, clearResponse.StatusCode);
+			var cleared = await clearResponse.Content
+				.ReadFromJsonAsync<AdminDocument<PublisherNotificationRow>>(JsonOptions);
+			Assert.True(
+				cleared!.Data.Outcomes is null || cleared.Data.Outcomes.Value.ValueKind == JsonValueKind.Null,
+				"a PATCH that omits outcomes clears them");
 		}
 		finally
 		{
