@@ -43,9 +43,18 @@ public abstract class AdminControllerBase(IOptions<BigQueryOptions> bigQueryOpti
 	/// <c>[NonAction]</c> is required on both filter methods: they are public methods on a controller, so
 	/// without it MVC routes them as actions. Having no route template of their own they inherit the
 	/// controller's (<c>admin</c>), which makes every request to <c>/admin</c> ambiguous.
+	///
+	/// <c>virtual</c> for the one endpoint the dashboard does not call. The Jira reply webhook is called
+	/// by Jira, which cannot hold the admin token — and a token in a URL Jira posts to would hand every
+	/// admin route to anyone reading a Jira audit log or a proxy log. That controller overrides this to
+	/// check a shared secret in a request header instead.
+	///
+	/// An override is a second front door onto the same surface, so it carries the same obligation this
+	/// method does: refuse by default. It must gate only its own routes, and an unset secret must close
+	/// it rather than wave requests through.
 	/// </remarks>
 	[NonAction]
-	public void OnActionExecuting(ActionExecutingContext context)
+	public virtual void OnActionExecuting(ActionExecutingContext context)
 	{
 		var configured = api.AdminToken;
 		var supplied = context.HttpContext.Request.Query["token"].ToString();

@@ -43,6 +43,7 @@ public class AdminApiReferenceTests(AdminApiFixture fixture) : IClassFixture<Adm
 		Assert.Contains("/admin/active-places-coverage", paths);
 		Assert.Contains("/admin/publisher-notifications", paths);
 		Assert.Contains("/admin/publisher-notifications/summary", paths);
+		Assert.Contains("/admin/publisher-notifications/replies", paths);
 		Assert.Contains("/admin/activity-coverage", paths);
 		Assert.Contains("/admin/activity-coverage/summary", paths);
 		Assert.Contains("/admin/activity-coverage/top-activities", paths);
@@ -117,6 +118,26 @@ public class AdminApiReferenceTests(AdminApiFixture fixture) : IClassFixture<Adm
 		Assert.False(
 			operation.TryGetProperty("parameters", out var parameters) && parameters.GetArrayLength() > 0,
 			"the endpoint documents query parameters it does not take");
+	}
+
+	/// <summary>
+	/// The reply webhook is a POST with no query parameters at all — not even a token, because Jira
+	/// authenticates with a header instead.
+	/// </summary>
+	[Fact]
+	public async Task AdminDocument_ShowsTheReplyWebhookTakesNoQueryParameters()
+	{
+		using var client = _fixture.CreateClient();
+		var document = await client.GetFromJsonAsync<JsonElement>("/openapi/admin.json");
+
+		var path = document.GetProperty("paths").GetProperty("/admin/publisher-notifications/replies");
+
+		Assert.False(path.TryGetProperty("get", out _), "the reply webhook should not answer GET");
+
+		var operation = path.GetProperty("post");
+		Assert.False(
+			operation.TryGetProperty("parameters", out var parameters) && parameters.GetArrayLength() > 0,
+			"the webhook documents query parameters it does not take");
 	}
 
 	[Fact]

@@ -91,7 +91,7 @@ figures past the refresh or re-scan the ingestion history for nothing.
 Entries vary by the full query string, so changing any parameter (including the token) is a separate
 entry. Only `200` responses are cached — a `403` from a bad token is not. **When checking a change by
 hand, expect the previous body**: restart the app, or vary a parameter, to force a fresh query.
-**Exception:** `/admin/publisher-notifications` (list, summary, create, update, delete) is not
+**Exception:** `/admin/publisher-notifications` (list, summary, create, update, delete, replies) is not
 cached — stewards need writes to show up immediately.
 
 ## Endpoints
@@ -1699,29 +1699,68 @@ Two columns hold JSON the stewards dashboard owns, passed through unvalidated:
 
 Paged list of notification rows. Query params: `page`, `page_size` (same as other admin lists).
 
-Each row also carries three **read-only** fields, computed per `publisher_name` when the row is read
-and never stored. POST and PATCH do not accept them, and every write's response carries them too.
-Each is `null` when unknown.
+Each row also carries the publisher's reply, if they have sent one, and four **read-only** fields
+computed when the row is read and never stored. POST and PATCH accept none of them, and every write's
+response carries them too. Each is `null` when unknown.
 
 | Field | Meaning |
 |---|---|
 | `typical_opportunities` | Median, over the last 120 days, of the publisher's daily future-opportunity total from `opportunity_ingestion`. Every feed kind counts as reported, Slots included, so a slot-booking publisher counts every slot. A feed's day is its last `COMPLETE` run (a level, never summed); a feed belongs to the dataset of its latest run, and a dataset to `MIN(feeds.publisher_name)`. The median rather than today's figure, because the problems on this list push today's figure down. |
 | `opportunity_share` | `typical_opportunities` over the sum of every publisher's, from 0 to 1. |
 | `provider` | `feeds.provider`: the host of the platform publishing the publisher's catalogue, e.g. `app.bookteq.com`, `opendata.leisurecloud.live`, `openactive.io`. |
+| `jira_url` | Where to read the reply in full, built from `jira_key` and `Jira:BaseUrl`. Null until the publisher replies. |
+
+The reply itself is stored, and written only by
+[`POST /admin/publisher-notifications/replies`](#post-adminpublisher-notificationsreplies):
+
+| Field | Meaning |
+|---|---|
+| `jira_key` | The ticket holding the reply, e.g. `OAT-3`. |
+| `acknowledged` | They ticked "we've received this notification". |
+| `response_status` | `fixed`, `fixing`, `need_help` or `not_an_issue`. |
+| `fix_by` | When they fixed the problems, or plan to. |
+| `response_details` | What they have done or plan to do, as plain text. |
+| `response_organisation` | The organisation they typed on the form. Worth comparing against `publisher_name`: a mismatch usually means the notification reached someone at a different organisation. |
+| `responded_at` | When the reply was submitted in Jira, UTC. |
+| `response_answers` | Answers to any other form question, and any answer that no longer fits a column of its own, as `{ "label": "text" }`. Display only — nothing filters or counts on it. |
 
 The figures add one scan of `opportunity_ingestion` (about 7 MB) to each list read.
 
 ### `GET /admin/publisher-notifications/summary`
 
-Counts for the whole table: `publishers`, `open`, `in_progress`, `resolved`, `closed`,
-`never_contacted`, `alerts`.
+Counts for the whole table: `publishers`, `open`, `in_progress`, `resolved`, `closed`, `excluded`,
+`never_contacted`, `responded`, `awaiting_response`, `need_help`, `alerts`.
+
+The five status counters cover every value the column holds, so they add up to `publishers`.
 
 `resolved` is the status the stewards dashboard's daily job sets on a row whose problems have
-all cleared by themselves; a steward reviews it and closes it. `alerts` counts the rows that
-need attention, by the dashboard's rules: an Open or In progress row never contacted, not
-contacted for more than 5 days, or with a problem past its alert threshold; or a problem
-resolved since the publisher last heard from us, on an In progress row or on a Resolved row
-with a contact date.
+all cleared by themselves; a steward reviews it and closes it.
+
+`alerts` counts the rows that need attention, by the dashboard's rules. A row counts once,
+however many of these apply:
+
+| Raised when | Notes |
+|---|---|
+| Never contacted | An Open or In progress row with no `date_contacted`. Nothing holds this back: a row nobody has written to is chased whatever else it says. |
+| No follow-up for more than 5 days | Held back while a `fixed` or `fixing` reply carries a `fix_by` that has not arrived — we are waiting by agreement, and chasing before the date is noise. A publisher who asked for help and happened to give a date has promised nothing, so that row is still chased. |
+| A problem past its alert threshold | 5 days for `dataset_stall`, 10 for `feed_ingestion_error`, 10 for a `single_feed_stall` on a Slot or ScheduledSession feed. A resolved problem never counts, because its `days_open` stopped the day it closed. |
+| A problem resolved since the publisher last heard from us | On an In progress row, or a Resolved row with a contact date. |
+| The publisher asked for help | `response_status` is `need_help`, **or** they answered with a status the parser could not read. |
+| A promised fix date has gone by | `response_status` is `fixing` and `fix_by` is before today. A `fixed` row's date is when they say they fixed it, not a date to chase. |
+
+The second reply rule above is keyed on `response_answers` holding a `Response status` entry, not
+on `response_status` being null — a null also covers a publisher who simply left the dropdown
+blank, which needs nobody. Without it a renamed form option would drop that publisher out of every
+queue: counted as responded, so not awaiting a reply, and not `need_help` either.
+
+The dashboard escalates the wording on a contacted row with no reply from "Follow up" to "No reply"
+after 10 days. That changes what a steward reads, not whether the row alerts, so this counter has no
+10-day condition.
+
+The three reply counters are deliberately not scoped alike. `responded` counts every publisher who
+has ever answered, whatever state their row is in now, because it measures how well the emails land.
+`awaiting_response` (contacted, no reply) and `need_help` (replied asking for help) count only
+`open` and `in_progress` rows, because they are queues to act on and a closed row is nobody's queue.
 
 ### `POST /admin/publisher-notifications`
 
@@ -1745,6 +1784,52 @@ Id comes from the URL. `created_at` is not changed; `updated_at` is set by BigQu
 ### `DELETE /admin/publisher-notifications/{id}`
 
 Remove a row. Returns `204` when deleted, `404` if the id is missing.
+
+### `POST /admin/publisher-notifications/replies`
+
+Where Jira posts a publisher's answer to a notification email. Called by a Jira Automation rule on
+the reply form's request type, with the body set to **Issue data (Jira format)**. The dashboard never
+calls it.
+
+**It does not take the admin token.** Jira cannot hold one, and a token in a URL Jira posts to would
+be written to Jira's own audit log and to every proxy log on the way. Instead it checks a shared
+secret in the `X-Webhook-Secret` header against `Jira:WebhookSecret`. An unset secret refuses every
+request, as an unset `AdminToken` closes the rest of the surface. The admin token opens neither the
+header nor the query string.
+
+The body is the Jira issue, either at the top level or wrapped in an `issue` key — both are read, so
+the rule can be rebuilt either way without a release. Which Jira field carries which answer is
+configuration, not code:
+
+| Setting | Default | Holds |
+|---|---|---|
+| `Jira:ReferenceField` | `customfield_10550` | The `id` of the row being answered, pre-filled from the link in the email |
+| `Jira:AcknowledgedField` | `customfield_10554` | The "we've received this notification" checkbox |
+| `Jira:StatusField` | `customfield_10552` | Fixed / Fixing / Need help / Not an issue |
+| `Jira:FixByField` | `customfield_10553` | When they fixed it, or plan to |
+| `Jira:DetailsField` | `customfield_10555` | What they have done or plan to do (rich text) |
+| `Jira:StatusValues` | the four labels above | Maps each form label to what `response_status` stores |
+| `Jira:Questions` | empty | Any further question, as field id → label; answers land in `response_answers` |
+
+The organisation comes from the ticket's `summary` and the time from its `updated`. The publisher's
+email address stays in Jira and is deliberately not stored.
+
+The write names reply columns only, so it cannot disturb a steward's work on the row, and a steward's
+`PATCH` cannot erase a reply. Only the latest reply is kept — Jira holds the history, and `jira_key`
+links back to it.
+
+**The form can change without a release.** An answer the API can no longer use — a renamed dropdown
+option, a date question turned into a dropdown — is kept as text in `response_answers` and its own
+column left `null`, rather than failing the request. `Jira:Questions` is an allowlist rather than a
+sweep of every field Jira sends, so a question somebody adds without thinking cannot put an email
+address or a phone number into BigQuery by accident.
+
+| Status | When |
+|---|---|
+| `204` | The reply was written. No body: Jira logs response bodies into the audit trail beside publishers' tickets, and the row carries the steward's contact address and private notes. |
+| `400` | The body was not readable, or carried no reference. Logged with the field ids that were answered — never their values, because the body carries the publisher's own words. |
+| `403` | The secret was missing, wrong, or not configured on this API. |
+| `404` | No notification row has that reference. Not retried; the ticket stays in Jira for someone to handle by hand. |
 
 ## Activity coverage
 
