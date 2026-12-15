@@ -457,7 +457,8 @@ status. There is no partitioning or clustering.
 | `notes` | STRING | YES | Extra notes from the steward |
 | `problems` | JSON | YES | JSON list of the problems and evidence used in the email draft |
 | `created_at` | TIMESTAMP | YES | When the row was first created, UTC |
-| `updated_at` | TIMESTAMP | YES | When the row was last changed, UTC |
+| `updated_at` | TIMESTAMP | YES | When the row was last changed, UTC ||
+| `outcomes` | JSON | YES | JSON list of what came of the outreach, one entry per problem (`incident_key`, `resolution`, `metrics[]`), written by a steward. Added by hand: `ALTER TABLE publisher_notifications ADD COLUMN outcomes JSON` |
 | `dataset_url` | STRING | YES | The publisher's dataset the problems are on. Written from the create/update request body; every row in the data has one |
 | `jira_key` | STRING | YES | Jira ticket holding the publisher's reply, e.g. `OAT-3` |
 | `acknowledged` | BOOL | YES | Publisher ticked "we've received this notification" |

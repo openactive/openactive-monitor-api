@@ -1685,7 +1685,15 @@ Steward work list of publishers that need contacting. Rows live in BigQuery
 `publisher_notifications`. v1 uses dummy data; live monitor scanning comes later.
 These routes are **not** output-cached.
 
-Statuses: `open`, `in_progress`, `resolved`, `closed`, `excluded`.
+Statuses: `open`, `in_progress`, `resolved`, `closed`, `excluded`. The API does not validate them.
+
+Two columns hold JSON the stewards dashboard owns, passed through unvalidated:
+
+- `problems`: the monitoring problems on the row, written by the dashboard's daily job.
+- `outcomes`: what came of the outreach, written by a steward, one entry per problem keyed by
+  `incident_key`, with a `resolution` and a list of `metrics` (`{metric, before, after, value}`,
+  where `value` is the amount recovered, e.g. `orphan_items_recovered`). The metric names are the
+  dashboard's catalogue, so a new one needs no API change. `null` when nothing has been recorded.
 
 ### `GET /admin/publisher-notifications`
 
@@ -1756,7 +1764,8 @@ has ever answered, whatever state their row is in now, because it measures how w
 
 ### `POST /admin/publisher-notifications`
 
-Create a row. Body fields match the list row (including `id`, `monitors`, optional `problems` JSON).
+Create a row. Body fields match the list row (including `id`, `monitors`, optional `problems` and
+`outcomes` JSON).
 Returns `201` with the created row in `{ data, meta }`.
 
 The caller supplies `id`, and it must be new: a row that already has it answers `409` and nothing is
@@ -1766,7 +1775,8 @@ one id can still both land.
 
 ### `PATCH /admin/publisher-notifications/{id}`
 
-Update writable fields on a row (publisher details, monitors, problems, status, contact, notes, etc.).
+Update writable fields on a row (publisher details, monitors, problems, outcomes, status, contact,
+notes, etc.).
 Id comes from the URL. `created_at` is not changed; `updated_at` is set by BigQuery.
 **Every writable column is overwritten:** a field the body omits becomes `NULL` (`monitors` becomes
 `[]`), so a caller changing one field must send the whole row back. Returns `404` if the id is missing.

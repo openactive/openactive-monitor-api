@@ -18,6 +18,12 @@ public class PublisherNotificationBody
 	public DateOnly? DateContacted { get; init; }
 	public string? Notes { get; init; }
 	public JsonElement? Problems { get; init; }
+
+	/// <summary>
+	/// What came of the outreach, one entry per problem: JSON the dashboard owns, like
+	/// <see cref="Problems"/>, passed through unvalidated. A PATCH overwrites it like every other column.
+	/// </summary>
+	public JsonElement? Outcomes { get; init; }
 }
 
 /// <summary>One publisher on the notification list (API response).</summary>
