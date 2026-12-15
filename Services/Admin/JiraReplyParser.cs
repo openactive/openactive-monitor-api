@@ -27,6 +27,20 @@ namespace MonitorApi.Services.Admin;
 /// </remarks>
 public static class JiraReplyParser
 {
+	/// <summary>
+	/// The <c>response_answers</c> key holding a "Response status" answer that matched no
+	/// configured option in <see cref="JiraOptions.StatusValues"/>.
+	/// </summary>
+	/// <remarks>
+	/// Mirrored by <c>UNREADABLE_STATUS_KEY</c> in the dashboard's
+	/// <c>monitors/publisher_notifications.py</c>, and read by
+	/// <see cref="PublisherNotificationsQuery.SummarySql"/> to raise the "needs help" alert for a
+	/// reply whose status could not be read. Change it and that alert stops firing in both
+	/// repositories with no error anywhere, so change all three together. It is a compile-time
+	/// constant, not user input, so interpolating it into SQL is safe.
+	/// </remarks>
+	public const string UnreadableStatusKey = "Response status";
+
 	/// <summary>Reads one form submission.</summary>
 	/// <param name="json">The body Jira posted.</param>
 	/// <param name="options">The field ids and option labels the form is built on.</param>
@@ -163,7 +177,7 @@ public static class JiraReplyParser
 			}
 		}
 
-		unusable["Response status"] = label;
+		unusable[UnreadableStatusKey] = label;
 		return null;
 	}
 
